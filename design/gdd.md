@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | Public experience title | Ride A Fish. IP & [Content Policy](https://decentraland.org/content/): owner declaration, TBD. Name screening: not searched. Title and permission checks: TBD. |
-| Deployment target | Entenium World (entenium.dcl.eth). |
+| Deployment target | Ride A Fish World (`rideafish.dcl.eth`). |
 | Studio / team name | Pandaymeta Studio. |
 | Date | 8 November 2026 — local review draft. |
 | Contact (Discord + email) | @Entenium on Discord · pandaymetastudioph@gmail.com. |
@@ -16,7 +16,7 @@
 |---|---|
 | **Player promise** | Ride a growing fish, chase smaller players, and dodge large predators. Grow until the fish chasing you become your prey. |
 | **Primary player** | For players who enjoy survival games and collecting fish, alone or with friends, and want to grow and chase rivals. |
-| **Current status** | Playable test scene; republished 8 November 2026 (owner-reported). [Play](https://decentraland.org/jump?realm=entenium.dcl.eth) · [Repository](https://github.com/pandaymeta/ride-a-fish). Public save/rejoin test: TBD. |
+| **Current status** | Playable test scene in the Ride A Fish World. [Play](https://decentraland.org/jump?realm=rideafish.dcl.eth) · [Repository](https://github.com/pandaymeta/ride-a-fish). Public save/rejoin test: TBD. |
 | **Requested round** | V0, first Creator Success application. |
 | **Live at end of the round** | V0: grow, chase players, and dodge predators in two areas; park at the island dock and rejoin with saved size and discoveries. |
 

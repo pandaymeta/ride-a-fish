@@ -6,7 +6,7 @@ Ride a fish around a tropical island. Eat green food and smaller fish to grow, e
 
 ## Play the sample
 
-The test scene is open for public testing in **entenium.dcl.eth**. [Play Ride A Fish](https://decentraland.org/jump?realm=entenium.dcl.eth)
+The test scene is open for public testing in **rideafish.dcl.eth**. [Play Ride A Fish](https://decentraland.org/jump?realm=rideafish.dcl.eth)
 
 Press **E** near the NPC Guide for the tutorial, or beside your fish to board. Use **WASD** to swim and **Space** to jump. Press **E** at the dock to park your fish at its current size. Park before leaving to continue at that size on your next visit. Riding puts the fish back at risk until you park it again.
 
