@@ -1,3 +1,4 @@
+import { formatGameNumber } from '../shared/formatNumber'
 import { AvatarAnchorPointType, AvatarAttach, AvatarNametag, Billboard, BillboardMode,
   engine, Entity, Font, PlayerIdentityData, TextShape, Transform, VisibilityComponent } from '@dcl/sdk/ecs'
 import { Color3, Color4, Vector3 } from '@dcl/sdk/math'
@@ -16,8 +17,9 @@ export function fishNumberColor(mass: number, myMass: number): Color3 {
 }
 
 export function createFishNumber(label: Entity): void {
-  TextShape.create(label, { text: '', fontSize: 10, font: Font.F_SANS_SERIF, width: 5, height: 2,
-    fontAutoSize: false, textWrapping: false, outlineWidth: 0.15, outlineColor: Color3.Black() })
+  // A stronger black edge makes the bold serif digits readable over moving water.
+  TextShape.create(label, { text: '', fontSize: 10, font: Font.F_SERIF, width: 5, height: 2,
+    fontAutoSize: false, textWrapping: false, outlineWidth: 0.2, outlineColor: Color3.Black() })
   Billboard.create(label, { billboardMode: BillboardMode.BM_ALL })
 }
 
@@ -33,7 +35,7 @@ export function updateFishNumber(label: Entity, mass: number, myMass: number,
   if (!visible) return size
   const alpha = Math.min(1, (maxDistance - playerDistance) / FADE_DISTANCE)
   const color = fishNumberColor(mass, myMass)
-  const value = '<b>' + mass + '</b>'
+  const value = '<b>' + formatGameNumber(mass) + '</b>'
   const current = TextShape.get(label)
   if (current.text !== value || current.textColor?.r !== color.r ||
       current.textColor?.g !== color.g || current.textColor?.b !== color.b ||

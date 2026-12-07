@@ -25,7 +25,7 @@ export async function landAtLobby(): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const result = await movePlayerTo({ newRelativePosition: LOBBY, cameraTarget: LOBBY_LOOK_AT })
-      if (result.success && await waitForLanding()) return
+      if (result?.success !== false && await waitForLanding()) return
     } catch (error) {
       console.log('[CLIENT] Retrying island landing.', String(error))
     }

@@ -5,10 +5,11 @@ import { isMobile } from '@dcl/sdk/platform'
 import { SEA_Y } from '../shared/config'
 import { distanceSquared } from '../shared/eating'
 import { FishState } from '../shared/messages'
-import { BOOST_MAX_MULTIPLIER, POWERUP_MODELS,
-  PowerupGrant, PowerupState, powerupEatRadius, SHIELD_POWERUP } from '../shared/powerups'
+import { BOOST_DURATION, BOOST_MAX_MULTIPLIER, POWERUP_MODELS,
+  PowerupGrant, PowerupState, powerupEatRadius, SHIELD_DURATION, SHIELD_MOBILE_MODEL, SHIELD_POWERUP } from '../shared/powerups'
 import { state as hud } from '../ui/PowerupHud'
 import { PowerupSounds } from './powerupSounds'
+import { PickupSparkles } from './pickupSparkles'
 
 interface View { entity: Entity; state: PowerupState }
 interface Pending { kind: number; until: number }
@@ -24,6 +25,7 @@ export class PowerupClient {
   private confirmed = new Map<number, number>()
   private seen = new Set<string>()
   private sounds = new PowerupSounds()
+  private readonly sparkles = new PickupSparkles(isMobile())
   private clock = 0
   private snapshotAge = 0
   private lastTick = 0
@@ -32,7 +34,22 @@ export class PowerupClient {
   constructor() {
     const loader = engine.addEntity()
     Transform.create(loader)
-    AssetLoad.create(loader, { assets: [...POWERUP_MODELS] })
+    AssetLoad.create(loader, { assets: [...POWERUP_MODELS.map((model, kind) =>
+      kind === SHIELD_POWERUP && isMobile() ? SHIELD_MOBILE_MODEL : model)] })
+  }
+
+  resetSnapshotState(): void {
+    this.sparkles.clear()
+    this.pending.clear()
+    this.blocked.clear()
+    this.predictedEffects.clear()
+    this.confirmed.clear()
+    this.seen.clear()
+    this.popupUntil = 0
+    hud.popup = ''; hud.popupOpacity = 0; hud.popupDisplay = 'none'
+    hud.shieldFillWidth = 0; hud.speedFillWidth = 0
+    hud.shieldDisplay = 'none'; hud.speedDisplay = 'none'
+    this.apply([], 0)
   }
 
   apply(states: readonly PowerupState[], tick: number): void {
@@ -43,6 +60,7 @@ export class PowerupClient {
     for (const id of this.blocked) if (!present.has(id)) this.blocked.delete(id)
     for (const [id, view] of this.views) if (!present.has(id)) {
       VisibilityComponent.createOrReplace(view.entity, { visible: false })
+      this.sparkles.release(id)
       this.pool[view.state.kind].push(view.entity)
       this.views.delete(id)
     }
@@ -50,10 +68,12 @@ export class PowerupClient {
       if (this.views.has(powerup.id)) continue
       const entity = this.pool[powerup.kind].pop() ?? this.create(powerup.kind)
       const transform = Transform.getMutable(entity)
-      const gum = powerup.kind === SHIELD_POWERUP
+      const shield = powerup.kind === SHIELD_POWERUP
       const yaw = powerup.id * 137.507 % 360
-      transform.position = Vector3.create(powerup.x, SEA_Y + (gum ? 0.22 : 0.12), powerup.z)
-      transform.rotation = Quaternion.fromEulerDegrees(gum ? 40 : 58, yaw, gum ? 0 : 15)
+      // Lift the shield 8 cm for readability while keeping its lower portion submerged.
+      transform.position = Vector3.create(powerup.x, SEA_Y + (shield ? 0.08 : 0.12), powerup.z)
+      // Start vertical, then tilt the shield face upward to 40 degrees above the water.
+      transform.rotation = Quaternion.fromEulerDegrees(shield ? -50 : 58, yaw, shield ? 0 : 15)
       VisibilityComponent.createOrReplace(entity, { visible: !this.pending.has(powerup.id) })
       this.views.set(powerup.id, { entity, state: powerup })
     }
@@ -71,6 +91,7 @@ export class PowerupClient {
     this.pending.delete(grant.target)
     this.blocked.delete(grant.target)
     const view = this.views.get(grant.target)
+    this.sparkles.release(grant.target)
     if (view) {
       VisibilityComponent.createOrReplace(view.entity, { visible: false })
       this.pool[view.state.kind].push(view.entity)
@@ -101,7 +122,18 @@ export class PowerupClient {
     if (!riding) this.blocked.clear()
     for (const [id, until] of this.predictedEffects) if (until <= this.clock || !riding) this.predictedEffects.delete(id)
     hud.display = active && !panelOpen ? 'flex' : 'none'
+    const shield = Math.max(0, (mine?.powerShield ?? 0) - this.snapshotAge,
+      this.controls.shieldPreview ? SHIELD_DURATION : 0)
+    hud.shieldDisplay = active && shield > 0 ? 'flex' : 'none'
+    hud.speedDisplay = boosted ? 'flex' : 'none'
+    // Half-pixel steps keep the bars smooth without changing their UI width every frame.
+    hud.shieldFillWidth = Math.round(228 * Math.min(1, shield / SHIELD_DURATION)) / 2
+    hud.speedFillWidth = Math.round(228 * Math.min(1, boost / BOOST_DURATION)) / 2
     hud.popupOpacity = Math.max(0, Math.min(1, (this.popupUntil - this.clock) / 0.35))
+    hud.popupDisplay = hud.display === 'flex' && hud.popup.length > 0 && hud.popupOpacity > 0 ? 'flex' : 'none'
+    if (hud.popupOpacity === 0) hud.popup = ''
+    const worldVisible = !panelOpen && !EngineInfo.getOrNull(engine.RootEntity)?.sceneHidden
+    this.sparkles.update(dt, this.views, worldVisible ? Transform.getOrNull(engine.PlayerEntity)?.position : undefined)
   }
 
   updateContact(mine: FishState | undefined, position: Vector3 | undefined, active: boolean): void {
@@ -117,6 +149,7 @@ export class PowerupClient {
       this.pending.set(id, { kind: view.state.kind, until: this.clock + 1.25 })
       this.predictedEffects.set(id, this.clock + 8)
       VisibilityComponent.createOrReplace(view.entity, { visible: false })
+      this.sparkles.release(id)
       this.feedback(view.state.kind)
     }
   }
@@ -125,7 +158,9 @@ export class PowerupClient {
     const shield = kind === SHIELD_POWERUP
     this.sounds.pickup(shield)
     hud.popup = shield ? 'Shield' : 'Speedboost'
-    hud.popupColor = shield ? { r: 0, g: 0.67, b: 1, a: 1 } : { r: 1, g: 0.84, b: 0.27, a: 1 }
+    hud.popupWidth = shield ? 172 : 244
+    hud.popupLeft = -hud.popupWidth / 2
+    hud.popupColor = shield ? { r: .35, g: .85, b: 1, a: 1 } : { r: 1, g: 0.84, b: 0.27, a: 1 }
     this.popupUntil = this.clock + 1.5
   }
 
@@ -135,9 +170,10 @@ export class PowerupClient {
 
   private create(kind: number): Entity {
     const entity = engine.addEntity()
-    const scale = kind === SHIELD_POWERUP ? 0.84 : 1.2
+    // Native height 0.999512 m; 1.26 m pickup, 50% larger than the previous shield.
+    const scale = kind === SHIELD_POWERUP ? 1.26062 : 1.2
     Transform.create(entity, { scale: Vector3.create(scale, scale, scale) })
-    GltfContainer.create(entity, { src: POWERUP_MODELS[kind], visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+    GltfContainer.create(entity, { src: kind === SHIELD_POWERUP && isMobile() ? SHIELD_MOBILE_MODEL : POWERUP_MODELS[kind], visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
     return entity
   }
 }

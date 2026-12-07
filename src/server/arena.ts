@@ -7,17 +7,19 @@ import { insideLobbyIsland } from '../shared/lobbyIsland'
 import { SharkContact } from './sharkContact'
 import { SharkBrain, type SharkBody } from './sharkBrain'
 import { isShark, SHARK_RULES, SHARK_SPECIES } from '../shared/shark'
-import { ARENA_MAX_PLAYER_Y, ENTRY_POINTS, ENTRY_SHIELD, FOOD_COUNT, MAX_RIDERS, SEA, SPECIES } from '../shared/config'
+import { ENTRY_POINTS, ENTRY_SHIELD, FOOD_COUNT, SEA, SPECIES } from '../shared/config'
 import { FoodState, PickupNotice, SharkTouch } from '../shared/messages'
 import { NpcAnchor } from '../shared/npcs'
 import { createFoodSpawns } from './foodSpawns'
-import { chooseRespawnPoint, chooseAreaRespawnPoint, FOOD_SPACING, SpawnBlocker, SpawnPoint } from './respawnPoints'
+import { chooseAreaRespawnPoint, FOOD_SPACING, SpawnBlocker, SpawnPoint } from './respawnPoints'
 import { distanceSquared, fishInEatingContact, foodEatRadius } from '../shared/eating'
 import { ArenaPowerups, PowerupEvent } from './powerups'
 import { insideLagoon, LAGOON_CENTER_X, LAGOON_CENTER_Z } from '../shared/lagoon'
-import { constrainSharkToWater, sharkRoamRadius, withinSharkBoundary } from '../shared/sharkWaters'
+import { constrainSharkToWater, SHARK_WATER_MARGIN, withinSharkBoundary } from '../shared/sharkWaters'
 import { constrainToUnlockedOcean, OCEAN_AREAS, stockedOceanRadius } from '../shared/oceanAreas'
 import { areaAtPoint, foodGrowthAt, npcGrowthMass, npcRespawnSeconds } from '../shared/areaBalance'
+import { DANGER_ZONE, OceanZoneTrigger, type OceanZone } from '../shared/oceanZones'
+import { fishMaxRiderY } from '../shared/fishGeometry'
 
 interface Fish extends SharkBody {
   boardingUntil: number
@@ -25,22 +27,42 @@ interface Fish extends SharkBody {
   powerShield: number; boost: number
 }
 interface Food extends FoodState { respawnAt: number }
+
+// Keep owner lookups constant-time as the player population grows. Membership
+// changes update both indexes, including catches, departures and NPC respawns.
+class FishPopulation extends Map<number, Fish> {
+  readonly mounts = new Map<string, Fish>()
+  set(id: number, fish: Fish): this {
+    const previous = this.get(id)
+    if (previous?.owner) this.mounts.delete(previous.owner)
+    super.set(id, fish)
+    if (fish.owner) this.mounts.set(fish.owner, fish)
+    return this
+  }
+  delete(id: number): boolean {
+    const fish = this.get(id)
+    if (fish?.owner) this.mounts.delete(fish.owner)
+    return super.delete(id)
+  }
+  clear(): void { super.clear(); this.mounts.clear() }
+}
 export type ArenaEvent =
   | PowerupEvent
   | { type: 'catch'; owner: string; species: number; mass: number }
   | { type: 'end'; owner: string; reason: string }
-  | { type: 'eaten'; owner: string; eventId: string; byShark: boolean }
-  | { type: 'growth'; owner: string; mass: number }
+  | { type: 'eaten'; owner: string; eater: string; eventId: string; byShark: boolean; mass: number }
+  | { type: 'growth'; owner: string; mass: number; checkpoint?: boolean }
   | { type: 'parked'; owner: string; mass: number }
-  | { type: 'pickup'; owner: string; coins: number; pickup: Omit<PickupNotice, 'cashTotal'> }
+  | { type: 'pickup'; owner: string; coins: number; pickup: Omit<PickupNotice, 'cashTotal' | 'cashRevision'> }
 
 export class Arena {
-  readonly fish = new Map<number, Fish>()
+  readonly fish = new FishPopulation()
   readonly food: Food[] = []
   readonly events: ArenaEvent[] = []
   readonly powerups = new ArenaPowerups(() => this.powerupBlockers())
   private sharkBrain = new SharkBrain()
   private sharkContact = new SharkContact()
+  private readonly zoneTriggers = new Map<number, OceanZoneTrigger>()
   private nextId = 1
   private nextFoodId = 0
   private pickupSequence = 0
@@ -58,12 +80,16 @@ export class Arena {
   }
 
   getMount(owner: string): Fish | undefined {
-    return Array.from(this.fish.values()).find(f => f.owner === owner)
+    return this.fish.mounts.get(owner)
+  }
+
+  playerZone(owner: string): OceanZone | undefined {
+    const fish = this.getMount(owner)
+    return fish ? this.zoneTriggers.get(fish.id)?.zone : undefined
   }
 
   reserve(owner: string, slot: number, mass = 1): boolean {
     if (this.getMount(owner)) return true
-    if (Array.from(this.fish.values()).filter(f => f.owner).length >= MAX_RIDERS) return false
     const p = BOARDING_SPOTS[slot]
     if (!p) return false
     const restoredMass = Number.isInteger(mass) && mass >= 1 && mass <= 0x7fffffff ? mass : 1
@@ -122,7 +148,7 @@ export class Arena {
     const f = this.getMount(owner)
     // The server supplies the observed position and controls fish state.
     // A waiting fish stays reserved until its rider finishes the boarding animation.
-    if (!f || f.boardState !== 2 || (!f.tracking && insideLobbyIsland(position.x, position.z)) || position.y > ARENA_MAX_PLAYER_Y || !Number.isFinite(position.x) || !Number.isFinite(position.z)) return
+    if (!f || f.boardState !== 2 || (!f.tracking && insideLobbyIsland(position.x, position.z)) || position.y > fishMaxRiderY(f) || !Number.isFinite(position.x) || !Number.isFinite(position.z)) return
     if (position.x < SEA.minX || position.x > SEA.maxX || position.z < SEA.minZ || position.z > SEA.maxZ || !insideLagoon(position.x, position.z) || position.y < -3) {
       this.leave(owner, 'You left the sea. Return to the dock to ride again.'); return
     }
@@ -149,6 +175,7 @@ export class Arena {
     // A dock return already approved by the server remains safe if its client disconnects.
     if (f.boardState === 3) this.finishDocking(owner)
     this.fish.delete(f.id)
+    this.zoneTriggers.delete(f.id)
     this.events.push({ type: 'end', owner, reason })
   }
 
@@ -165,6 +192,14 @@ export class Arena {
     }
     const list = Array.from(this.fish.values())
     for (const f of list) {
+      if (f.owner) {
+        let trigger = this.zoneTriggers.get(f.id)
+        if (!trigger) {
+          trigger = new OceanZoneTrigger(LAGOON_CENTER_X, LAGOON_CENTER_Z)
+          this.zoneTriggers.set(f.id, trigger)
+        }
+        trigger.update(f)
+      }
       if (f.owner && f.boardState !== 2) {
         if (f.boardState === 3 && this.time >= f.boardingUntil) this.finishDocking(f.owner)
         if (f.boardState === 1 && this.time >= f.boardingUntil) f.boardState = 0
@@ -181,12 +216,18 @@ export class Arena {
     if (shark) this.sharkBrain.update(dt, this.time, shark, list)
     this.sharkContact.update(this.time, shark, list)
     // Snapshot sizes for arbitration; one prey can be awarded only once this tick.
-    const ordered = list.map(f => ({ ...f })).sort((a, b) => b.mass - a.mass || a.id - b.id)
+    // Parked/boarding fish cannot eat or be eaten. Leave them out of combat
+    // comparisons so a busy dock does not multiply every swimmer's bite checks.
+    const ordered = list.filter(f => !f.owner || (f.boardState === 2 && f.tracking))
+      .map(f => ({ ...f })).sort((a, b) => b.mass - a.mass || a.id - b.id)
     for (const eater of ordered) {
       const predator = isShark(eater)
       if ((eater.owner && eater.boardState !== 2) || (!eater.owner && !predator) || !eater.tracking || !this.fish.has(eater.id)) continue
       for (const prey of ordered) {
         if (eater.id === prey.id || !this.fish.has(prey.id) || eater.mass <= prey.mass) continue
+        // Both players must be in Danger Zone. Never allow a bite across the safe boundary.
+        if (eater.owner && prey.owner && (this.zoneTriggers.get(eater.id)?.zone !== DANGER_ZONE
+          || this.zoneTriggers.get(prey.id)?.zone !== DANGER_ZONE)) continue
         if (predator && (!prey.owner || !withinSharkBoundary(prey))) continue
         if (prey.owner && (prey.boardState !== 2 || !prey.tracking)) continue
         if (isShark(prey) && prey.shield > 0) continue
@@ -194,15 +235,19 @@ export class Arena {
         if (prey.owner && (prey.tutorialProtected || eater.shield > 0 || prey.shield > 0 || prey.powerShield > 0)) continue
         if (predator ? !this.sharkContact.canBite(this.time, eater, prey) : !fishInEatingContact(eater, prey)) continue
         this.fish.delete(prey.id)
+        this.zoneTriggers.delete(prey.id)
         const live = this.fish.get(eater.id)!
         live.mass += prey.mass
-        if (eater.owner) this.events.push({ type: 'growth', owner: eater.owner, mass: live.mass })
+        if (eater.owner) this.events.push({ type: 'growth', owner: eater.owner, mass: live.mass, checkpoint: true })
         if (!prey.owner) {
           live.tutorialProtected = false
-          this.pickup(live, 1, prey.id, prey.species, prey.x, prey.z, prey.mass, SPECIES[prey.species].mass)
+          this.pickup(live, 1, prey.id, prey.species, prey.x, prey.z, prey.mass, prey.mass)
           this.events.push({ type: 'catch', owner: eater.owner, species: prey.species, mass: prey.mass })
         }
-        if (prey.owner) this.events.push({ type: 'eaten', owner: prey.owner, eventId: this.session + ':eaten:' + prey.id, byShark: predator })
+        // Player catches pay coins too, without adding a wild species to the Index.
+        if (prey.owner && eater.owner) this.pickup(live, 2, prey.id, -1, prey.x, prey.z, prey.mass, prey.mass)
+        if (prey.owner) this.events.push({ type: 'eaten', owner: prey.owner, eater: eater.owner,
+          eventId: this.session + ':eaten:' + prey.id, byShark: predator, mass: prey.mass })
         if (prey.owner) this.events.push({ type: 'end', owner: prey.owner,
           reason: predator ? 'The Hammerhead Shark ate you. Your cash and discoveries are safe.'
             : 'A larger player fish ate you. Your discoveries are safe.' })
@@ -263,12 +308,12 @@ export class Arena {
     const common = area === 0
     const allowed = (p: SpawnPoint): boolean => {
       const radius = Math.hypot(p.x - LAGOON_CENTER_X, p.z - LAGOON_CENTER_Z)
-      if (roamingShark) return insideLagoon(p.x, p.z, 4) && withinSharkBoundary(p, 4)
+      if (roamingShark) return insideLagoon(p.x, p.z, SHARK_WATER_MARGIN) && withinSharkBoundary(p, SHARK_WATER_MARGIN)
       return (npc || foodOutsideDock(p)) && (common ? radius < OCEAN_AREAS[0].outerRadius - 4
         : radius > OCEAN_AREAS[0].outerRadius + 4 && radius < stockedOceanRadius() - 4)
     }
     return (starter ? chooseDockSeaPoint(blockers, npc ? 12 : 14, npc ? 25 : 32, allowed) : undefined)
-      ?? (roamingShark ? chooseRespawnPoint(blockers, allowed, sharkRoamRadius()) : chooseAreaRespawnPoint(area, blockers, allowed))
+      ?? chooseAreaRespawnPoint(roamingShark ? DANGER_ZONE : area, blockers, allowed)
   }
 
   private powerupBlockers(): SpawnBlocker[] {

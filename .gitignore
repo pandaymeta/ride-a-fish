@@ -22,6 +22,7 @@ dist/
 
 # Locally supplied licensed island assets
 /assets/Models/ride-a-fish-pack/
+/assets/Models/island-materials-v2/
 /assets/Models/unity-sand-dune-shore-uv.glb
 /assets/Images/tai-shore-foam-frames-[0-3].png
 

@@ -17,19 +17,22 @@ export class TutorialTrail {
   private phase = 0
   private visible = 0
 
-  update(dt: number, source: Vector3 | undefined, points: readonly TutorialPoint[]): void {
+  update(dt: number, source: Vector3 | undefined, points: readonly TutorialPoint[],
+    surfaceHeight?: (point: TutorialPoint) => number): void {
     if (!source || !points.length) { this.hide(); return }
     this.phase = (this.phase + dt * FLOW_SPEED / SPACING) % 1
     const camera = Transform.getOrNull(engine.CameraEntity)?.position
     if (!camera) { this.hide(); return }
     // Move with the rendered fish and camera every frame, independently of the slow target search.
     const smoothing = 1 - Math.exp(-18 * Math.min(dt, .1))
-    let start = Vector3.create(source.x, SEA_Y + 0.22, source.z), remaining = 0, count = 0
+    let start = Vector3.create(source.x, surfaceHeight ? surfaceHeight(source) : SEA_Y + 0.22, source.z), remaining = 0, count = 0
     const segments = Math.min(points.length, MAX_SEGMENTS)
     for (let i = 0; i < segments; i++) {
       const point = points[i]
-      const end = this.endpoints[i] ?? (this.endpoints[i] = Vector3.create(point.x, start.y, point.z))
+      const targetY = surfaceHeight ? surfaceHeight(point) : SEA_Y + 0.22
+      const end = this.endpoints[i] ?? (this.endpoints[i] = Vector3.create(point.x, targetY, point.z))
       end.x += (point.x - end.x) * smoothing; end.z += (point.z - end.z) * smoothing
+      end.y += (targetY - end.y) * smoothing
       remaining += Vector3.distance(i === 0 ? start : this.endpoints[i - 1], end)
     }
     for (let i = 0; i < segments; i++) {

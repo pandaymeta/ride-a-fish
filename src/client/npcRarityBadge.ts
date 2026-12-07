@@ -1,16 +1,11 @@
 import { AssetLoad, Billboard, BillboardMode, engine, Entity, Font, GltfContainer,
   GltfNodeModifiers, TextShape, Transform, VisibilityComponent } from '@dcl/sdk/ecs'
-import { Color3, Color4, Vector3 } from '@dcl/sdk/math'
+import { Color4, Vector3 } from '@dcl/sdk/math'
 import { SPECIES } from '../shared/config'
 
+import { RARITY_COLORS } from '../shared/fishRarity'
+
 type FishRarity = typeof SPECIES[number]['rarity']
-const RARITY_COLORS: Record<FishRarity, Color3> = {
-  Common: Color3.create(0.86, 0.9, 0.95),
-  Uncommon: Color3.create(0.4, 0.95, 0.52),
-  Rare: Color3.create(0.3, 0.65, 1),
-  Epic: Color3.create(0.79, 0.43, 1),
-  Secret: Color3.create(1, 0.35, 0.48)
-}
 
 const BADGE_MODELS: Record<FishRarity, string> = {
   Common: 'assets/Models/rarity-pill-common-v1.glb',

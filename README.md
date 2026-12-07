@@ -8,7 +8,7 @@ Ride a fish around a tropical island. Eat green food and smaller fish to grow, e
 
 The test scene is open for public testing in **rideafish.dcl.eth**. [Play Ride A Fish](https://decentraland.org/jump?realm=rideafish.dcl.eth)
 
-Press **E** near the NPC Guide for the tutorial, or beside your fish to board. Use **WASD** to swim and **Space** to jump. Press **E** at the dock to park your fish at its current size. Park before leaving to continue at that size on your next visit. Riding puts the fish back at risk until you park it again.
+Press **E** near the NPC Guide for the tutorial, or beside your fish to board. Use **WASD** to swim and **Space** to jump. Press **E** at the dock to park your fish at its current size. Your fish size is saved after catches, docking, and leaving. If you're eaten, Rean offers a revival for half your last fish size in coins, rounded up, or a free respawn at size 1.
 
 To preview locally, open the project in Decentraland Creator Hub and choose **Play → Desktop Client**.
 

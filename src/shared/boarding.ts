@@ -1,8 +1,9 @@
 import { engine, getWorldPosition, Transform } from '@dcl/sdk/ecs'
 import { SEA_Y } from './config'
+import type { FishState } from './messages'
 
-export const BOARDING_SPOT_NAMES = ['Dock Boarding 1', 'Dock Boarding 2', 'Dock Boarding 3', 'Dock Boarding 4', 'Dock Boarding 5', 'Dock Boarding 6', 'Dock Boarding 7', 'Dock Boarding 8', 'Dock Boarding 9', 'Dock Boarding 10'] as const
-export const BOARDING_RANGE = 5.5
+export const BOARDING_SPOT_NAMES = Array.from({ length: 20 }, (_, i) => 'Dock Boarding ' + (i + 1))
+export const BOARDING_RANGE = 8
 export const BOARDING_CLEARANCE = 2.8
 export const BOARDING_TIMEOUT = 10
 export const BOARDING_ARROW = 'assets/asset-packs/arrow/arrow.glb'
@@ -24,4 +25,15 @@ export function withinBoardingRange(player: { x: number; y: number; z: number },
   fish: { x: number; z: number }, tolerance = 0): boolean {
   return Math.hypot(player.x - fish.x, player.z - fish.z) <= BOARDING_RANGE + tolerance
     && player.y >= SEA_Y + 0.45 - tolerance && player.y <= SEA_Y + 4 + tolerance
+}
+
+// Shared parked fish occupy the same pose. Render one per berth, preferring
+// the local player's fish, so their size/skin cannot be obscured by a neighbor.
+// All swimming and returning fish remain visible and fully synchronized.
+export function visibleDockFish(fish: FishState[], owner: string): FishState[] {
+  const parked = new Map<number, FishState>()
+  for (const f of fish) if (f.owner && f.boardState < 2 && f.boardSlot >= 0) {
+    if (!parked.has(f.boardSlot) || f.owner === owner) parked.set(f.boardSlot, f)
+  }
+  return fish.filter(f => !f.owner || f.boardState >= 2 || f.boardSlot < 0 || parked.get(f.boardSlot) === f)
 }

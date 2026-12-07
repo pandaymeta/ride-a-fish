@@ -3,8 +3,7 @@ import ReactEcs, { UiEntity } from '@dcl/sdk/react-ecs'
 import { actions } from '../client/state'
 import { COIN_TEXTURE, INDEX_ICON, textureReady } from '../client/startupTextures'
 import { ArcadeText } from '../client/arcadeText'
-import { FishIndexBook } from './FishIndexBook'
-import { TutorialHud } from './TutorialHud'
+import { OceanZoneHud } from './OceanZoneHud'
 
 export interface State {
   limeTitle: string; limeTitleSize: number; limePanelUvs: number[]; limeMetric: string; limeRarity: string
@@ -35,7 +34,7 @@ export const state: State = {
   tunaTint: { r: 0, g: 0, b: 0, a: 1 }, tunaPanel: { r: 1, g: 1, b: 1, a: 1 }, tunaRarityColor: { r: 0.9, g: 0.95, b: 1, a: 1 },
   grouperTitle: '???', grouperTitleSize: 36, grouperPanelUvs: [0.673828125,0.048828125,0.673828125,0.326171875,0.951171875,0.326171875,0.951171875,0.048828125], grouperMetric: '36', grouperRarity: 'Epic',
   grouperTint: { r: 0, g: 0, b: 0, a: 1 }, grouperPanel: { r: 1, g: 1, b: 1, a: 1 }, grouperRarityColor: { r: 0.9, g: 0.95, b: 1, a: 1 },
-  sharkTitle: '???', sharkTitleSize: 36, sharkPanelUvs: [0.673828125,0.048828125,0.673828125,0.326171875,0.951171875,0.326171875,0.951171875,0.048828125], sharkMetric: '1,000', sharkRarity: 'Secret',
+  sharkTitle: '???', sharkTitleSize: 36, sharkPanelUvs: [0.673828125,0.048828125,0.673828125,0.326171875,0.951171875,0.326171875,0.951171875,0.048828125], sharkMetric: '1.00 M', sharkRarity: 'Secret',
   sharkTint: { r: 0, g: 0, b: 0, a: 1 }, sharkPanel: { r: 1, g: 1, b: 1, a: 1 }, sharkRarityColor: { r: 0.9, g: 0.95, b: 1, a: 1 },
   cash: '0', cashFontSize: 48, cashIconSize: 60, collectionFontSize: 22, indexIconSize: 96,
   cashRight: '2%', cashTop: 14, cashTextWidth: 36, indexRight: '0.5%', indexTop: 74,
@@ -47,7 +46,7 @@ export const state: State = {
   puffer: '???  ·  Reach size 7 to collect a Puffer Fish.',
   tuna: '???  ·  Reach size 19 to collect a Bigeye Tuna.',
   grouper: '???  ·  Reach size 37 to collect the Potato Grouper.',
-  shark: '???  ·  Outgrow the roaming shark (starts at 1,000).',
+  shark: '???  ·  Outgrow the roaming shark (starts at 1.00 M).',
   indexProgress: '0/4', indexFooter: '0 / 4 COLLECTED', indexBest: 'PERSONAL BEST 0',
   skinChoice: 'Selected: Clownfish', clownfishChoice: 'Clownfish  SELECTED', amberChoice: 'Amber Darter',
   boardingMessage: '', boardingDisplay: 'none', indexDisplay: 'none', skinDisplay: 'none'
@@ -61,7 +60,7 @@ function closeIndex() { state.indexDisplay = 'none' }
 
 export function RideHud() {
   return <UiEntity uiTransform={{ width: '100%', height: '100%', positionType: 'absolute', position: { top: 0, left: 0 }, pointerFilter: 'none' }}>
-    <TutorialHud />
+    <OceanZoneHud />
     <UiEntity uiTransform={{ width: 560, height: 40, positionType: 'absolute', position: { left: '50%', bottom: 28 }, margin: { left: -280 }, display: state.boardingDisplay, pointerFilter: 'none' }}>
       <ArcadeText value={state.boardingMessage} width={560} height={40} fontSize={22} />
     </UiEntity>
@@ -75,9 +74,6 @@ export function RideHud() {
       {textureReady(INDEX_ICON)
         ? <UiEntity uiTransform={{ width: state.indexIconSize, height: state.indexIconSize }} uiBackground={{ texture: { src: INDEX_ICON }, textureMode: 'stretch' }} />
         : <ArcadeText value="Fish Index" width={116} height={48} fontSize={20} />}
-    </UiEntity>
-    <UiEntity uiTransform={{ width: '100%', height: '100%', positionType: 'absolute', position: { left: 0, top: 0 }, display: state.indexDisplay, pointerFilter: 'block' }} uiBackground={{ color: { r: .02, g: .035, b: .07, a: .36 } }}>
-      <FishIndexBook />
     </UiEntity>
   </UiEntity>
 }

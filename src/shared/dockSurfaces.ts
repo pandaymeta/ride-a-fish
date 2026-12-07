@@ -1,10 +1,10 @@
-import { ColliderLayer, engine, getWorldPosition, getWorldRotation, GltfContainer, Transform } from '@dcl/sdk/ecs'
+import { ColliderLayer, engine, Entity, getWorldPosition, getWorldRotation, GltfContainer, Transform } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { BOARDING_SPOTS } from './boarding'
 import { SEA_Y } from './config'
 
 export interface DockLanding { x: number; y: number; z: number }
-interface DockSurface { center: Vector3; rotation: Quaternion; halfX: number; halfZ: number }
+interface DockSurface { entity: Entity; center: Vector3; rotation: Quaternion; halfX: number; halfZ: number }
 export const DOCK_RANGE = 4.5
 const surfaces: DockSurface[] = []
 
@@ -32,12 +32,14 @@ export function loadDockSurfaces(): void {
     const offset = Vector3.rotate(Vector3.create(deck.x * scale.x, deck.y * scale.y, 0), rotation)
     const center = Vector3.add(getWorldPosition(engine, entity), offset)
     if (center.y < SEA_Y + 0.3 || center.y > SEA_Y + 4) continue
-    const surface = { center, rotation, halfX: Math.abs(scale.x) * deck.halfX, halfZ: Math.abs(scale.z) * deck.halfZ }
+    const surface = { entity, center, rotation, halfX: Math.abs(scale.x) * deck.halfX, halfZ: Math.abs(scale.z) * deck.halfZ }
     if (BOARDING_SPOTS.some(spot => distanceOnWater(spot, pointOnDeck(surface, spot, 0, 0)) < 8 ** 2)) surfaces.push(surface)
   }
   // An empty dock can occur while replacing models in Creator Hub.
   console.log('[DOCK] Walkable deck surfaces:', surfaces.length)
 }
+
+export function dockInteractionEntities(): readonly Entity[] { return surfaces.map(surface => surface.entity) }
 
 function pointOnDeck(surface: DockSurface, position: DockLanding, inset: number, lift: number): DockLanding {
   const q = surface.rotation

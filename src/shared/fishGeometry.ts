@@ -1,5 +1,6 @@
-import { fishScale, OCEAN_FLOOR_Y, PLAYER_SKINS, SEA_Y, SPECIES } from './config'
+import { ARENA_MAX_PLAYER_Y, fishScale, OCEAN_FLOOR_Y, PLAYER_SKINS, SEA_Y, SPECIES } from './config'
 import { isShark, SHARK_RULES } from './shark'
+import { FISH_JUMP_HEIGHT } from './fishJump'
 import type { FishState } from './messages'
 
 export function fishBodyScale(fish: Pick<FishState, 'owner' | 'species' | 'mass'>): number {
@@ -23,4 +24,10 @@ export function riderSeatOffsetY(bodyHeight: number): number {
 
 export function fishSeatY(fish: Pick<FishState, 'owner' | 'species' | 'mass' | 'skin'>): number {
   return fishWaterHeight(fish) + riderSeatOffsetY(PLAYER_SKINS[fish.skin].height * fishBodyScale(fish))
+}
+
+// Growing fish lift their rider above the old fixed cutoff. Both server observation
+// and client pickup/remote-rider tracking use the same size-aware envelope.
+export function fishMaxRiderY(fish: Pick<FishState, 'owner' | 'species' | 'mass' | 'skin'>): number {
+  return Math.max(ARENA_MAX_PLAYER_Y, fishSeatY(fish) + FISH_JUMP_HEIGHT + 1.5)
 }
