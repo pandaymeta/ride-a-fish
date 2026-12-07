@@ -1,4 +1,5 @@
 /** @jsx ReactEcs.createElement */
+import { formatGameNumber } from '../shared/formatNumber'
 import ReactEcs, { ReactEcsRenderer, UiEntity } from '@dcl/sdk/react-ecs'
 import { AssetLoad, engine, Transform } from '@dcl/sdk/ecs'
 import { Vector3 } from '@dcl/sdk/math'
@@ -44,8 +45,11 @@ export class PickupEffects {
   private sounds = new PickupSounds()
   private clock = 0
   private balance = -1
+  private cashRevision = -1
   private cashPulse = 0
   private indexPulse = 0
+  private indexGuideClock = 0
+  private indexGuideWeight = 0
   private resting = { cashFont: state.cashFontSize, cashIcon: state.cashIconSize,
     indexFont: state.collectionFontSize, indexIcon: state.indexIconSize,
     cashTint: { ...state.cashTint }, indexTint: { ...state.indexTint } }
@@ -59,10 +63,16 @@ export class PickupEffects {
     })
   }
 
-  setCashBalance(value: number): void {
-    if (!Number.isFinite(value) || value < this.balance) return
+  resetCashSequence(): void { this.cashRevision = -1 }
+
+  setCashBalance(value: number, revision?: number): void {
+    if (!Number.isFinite(value)) return
+    if (revision !== undefined && Number.isInteger(revision)) {
+      if (revision <= this.cashRevision) return
+      this.cashRevision = revision
+    } else if (value <= this.balance) return
     this.balance = Math.max(0, Math.floor(value))
-    state.cash = String(this.balance).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+    state.cash = formatGameNumber(this.balance)
     state.cashTextWidth = Math.min(260, Math.max(36, state.cash.length * 28))
   }
 
@@ -80,7 +90,7 @@ export class PickupEffects {
     if (this.seen.has(event.eventId)) return
     this.seen.add(event.eventId)
     if (this.seen.size > 256) this.seen.delete(this.seen.values().next().value!)
-    this.setCashBalance(event.cashTotal)
+    this.setCashBalance(event.cashTotal, event.cashRevision)
     const key = event.kind + ':' + event.target
     const predictedUntil = this.predicted.get(key)
     this.predicted.delete(key)
@@ -123,7 +133,7 @@ export class PickupEffects {
     card.x = start.x; card.y = start.y; card.opacity = 1; card.uvs = uvRotation(0); card.active = true
   }
 
-  update(dt: number, riding: boolean): void {
+  update(dt: number, riding: boolean, highlightIndex = false): void {
     this.clock += dt
     this.sounds.update(riding)
     if (!riding) {
@@ -152,13 +162,23 @@ export class PickupEffects {
       state.cashIconSize = this.resting.cashIcon * (1 + strength * 0.22)
       state.cashTint = { ...this.resting.cashTint, g: this.resting.cashTint.g + strength * 0.15 }
     }
+    let indexRewardStrength = 0
     if (this.indexPulse > 0) {
       this.indexPulse = Math.max(0, this.indexPulse - dt)
       const strength = this.pulseStrength(this.indexPulse)
+      indexRewardStrength = strength
       state.collectionFontSize = this.resting.indexFont * (1 + strength * 0.22)
-      state.indexIconSize = this.resting.indexIcon * (1 + strength * 0.22)
       state.indexTint = { ...this.resting.indexTint, b: this.resting.indexTint.b + strength * 0.2 }
     }
+    // One owner composes the tutorial loop with the existing pickup pulse.
+    // Ease into/out of a 1.8-second big-small-big cycle; keep the icon centred
+    // inside its existing 116px touch target, with no colour flashing.
+    this.indexGuideWeight += ((highlightIndex ? 1 : 0) - this.indexGuideWeight) * (1 - Math.exp(-dt * 10))
+    if (!highlightIndex && this.indexGuideWeight < .001) this.indexGuideWeight = 0
+    if (highlightIndex || this.indexGuideWeight > 0) this.indexGuideClock += dt
+    else this.indexGuideClock = 0
+    const guideScale = 1 + this.indexGuideWeight * (.03 + .13 * Math.cos(this.indexGuideClock * Math.PI * 2 / 1.8))
+    state.indexIconSize = Math.min(116, this.resting.indexIcon * (1 + indexRewardStrength * .22) * guideScale)
   }
 
   private pulse(cash: boolean): void {

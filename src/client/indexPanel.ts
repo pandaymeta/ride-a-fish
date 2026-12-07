@@ -1,3 +1,4 @@
+import { formatGameNumber } from '../shared/formatNumber'
 import { engine } from '@dcl/sdk/ecs'
 import type { PlayerProfile } from '../shared/messages'
 import { COLLECTIBLE_SPECIES, collectedSpeciesCount, SPECIES } from '../shared/config'
@@ -6,6 +7,7 @@ import { state as book } from '../ui/FishIndexBook'
 import { actions } from './state'
 import { pickupCanvas } from './pickupProjection'
 import { INDEX_SILHOUETTES } from './startupTextures'
+import { IndexMenuControls } from './indexMenuControls'
 
 const LAYOUT = {
   "width": 1672,
@@ -90,11 +92,21 @@ let selected = -1
 let started = false
 let layoutKey = ''
 
-function sprite(slot: number): { src: string; uvs: number[] } {
-  const entry = ENTRIES[slot]
-  if (entry && (profile?.counts[entry.species] ?? 0) > 0) return { src: 'assets/Images/ui/book/fish-' + entry.image + '-uniform.png', uvs: [0, 0, 0, 1, 1, 1, 1, 0] }
+const FULL_UVS = [0, 0, 0, 1, 1, 1, 1, 0]
+const OUTLINE = { r: .4, g: .24, b: .11, a: 1 }
+const NO_OUTLINE = { ...OUTLINE, a: 0 }
+const portraits = ENTRIES.map(entry => ({ src: 'assets/Images/ui/book/fish-' + entry.image + '-uniform.png', uvs: FULL_UVS }))
+const silhouettes = Array.from({ length: 25 }, (_, slot) => {
   const x = slot % 8 / 8, y = Math.floor(slot / 8) / 4
   return { src: INDEX_SILHOUETTES, uvs: [x, 1-y-.25, x, 1-y, x+.125, 1-y, x+.125, 1-y-.25] }
+})
+let counts: number[] = [], largest: number[] = []
+let collectionDirty = true, detailsDirty = true, outlined = -1, lastFound = -1
+const menuControls = new IndexMenuControls()
+
+function sprite(slot: number): { src: string; uvs: number[] } {
+  const entry = ENTRIES[slot]
+  return entry && (profile?.counts[entry.species] ?? 0) > 0 ? portraits[slot] : silhouettes[slot]
 }
 
 function resize(): void {
@@ -110,47 +122,74 @@ function resize(): void {
 
 export function setupIndex(): void {
   actions.selectIndexFish = slot => {
-    if (!Number.isInteger(slot) || slot < 0 || slot >= 25) return
-    selected = slot; refresh()
+    if (!Number.isInteger(slot) || slot < 0 || slot >= 25 || slot === selected) return
+    selected = slot; detailsDirty = true; refresh()
   }
   actions.closeIndex = () => { hud.indexDisplay = 'none' }
   if (!started) {
     started = true
-    let clock = 0
-    engine.addSystem(dt => { clock += dt; if (clock < .25) return; clock = 0; resize() })
+    let clock = 0, wasOpen = false
+    engine.addSystem(dt => {
+      const open = hud.indexDisplay === 'flex'
+      menuControls.update(open)
+      if (open) {
+        if (!wasOpen) { refresh(); resize() }
+        clock += dt
+        if (clock >= .25) { clock = 0; resize() }
+      }
+      wasOpen = open
+    }, undefined, 'fish-index-menu')
   }
-  refresh(); resize()
 }
 
-export function updateIndexProfile(next: PlayerProfile): void { profile = next; refresh() }
+export function updateIndexProfile(next: PlayerProfile): void {
+  const changedCounts = next.counts.length !== counts.length || next.counts.some((value, i) => value !== counts[i])
+  const changedLargest = next.largest.length !== largest.length || next.largest.some((value, i) => value !== largest[i])
+  profile = next
+  if (changedCounts) {
+    counts = next.counts.slice(); collectionDirty = true
+    const found = collectedSpeciesCount(counts)
+    if (found !== lastFound) {
+      lastFound = found
+      hud.indexProgress = found + '/' + COLLECTIBLE_SPECIES.length
+      hud.indexFooter = found + ' / ' + COLLECTIBLE_SPECIES.length + ' COLLECTED'
+    }
+  }
+  if (changedLargest) largest = next.largest.slice()
+  if (changedCounts || changedLargest) detailsDirty = true
+  refresh()
+}
 
 function refresh(): void {
-  const found = collectedSpeciesCount(profile?.counts ?? [])
-  hud.indexProgress = found + '/' + COLLECTIBLE_SPECIES.length
-  hud.indexFooter = found + ' / ' + COLLECTIBLE_SPECIES.length + ' COLLECTED'
-  book.discovered = '<b>' + found + ' / ' + COLLECTIBLE_SPECIES.length + ' Discovered</b>'
+  // Profiles still update while closed, but the book does no hidden formatting work.
+  if (hud.indexDisplay !== 'flex' || (!collectionDirty && !detailsDirty)) return
   if (selected < 0) {
     selected = ENTRIES.findIndex(entry => (profile?.counts[entry.species] ?? 0) > 0)
     if (selected < 0) selected = 0
+  }
+  if (collectionDirty) {
+    book.discovered = '<b>' + collectedSpeciesCount(counts) + ' / ' + COLLECTIBLE_SPECIES.length + ' Discovered</b>'
+    for (let i = 0; i < 25; i++) {
+      const tile = sprite(i)
+      Object.assign(book, { ['tile' + i + 'Image']: tile.src, ['tile' + i + 'Uvs']: tile.uvs,
+        ['tile' + i + 'Outline']: i === selected ? OUTLINE : NO_OUTLINE })
+    }
+  }
+  if (outlined !== selected) {
+    if (outlined >= 0) Object.assign(book, { ['tile' + outlined + 'Outline']: NO_OUTLINE })
+    Object.assign(book, { ['tile' + selected + 'Outline']: OUTLINE })
+    outlined = selected
   }
   const entry = ENTRIES[selected]
   const fish = entry ? SPECIES[entry.species] : undefined
   const caught = entry ? profile?.counts[entry.species] ?? 0 : 0
   book.selectedName = '<b>' + (caught > 0 ? fish!.name.toUpperCase() : 'UNDISCOVERED') + '</b>'
   const portrait = sprite(selected)
-  book.portrait = portrait.src
-  book.portraitUvs = portrait.uvs
+  book.portrait = portrait.src; book.portraitUvs = portrait.uvs
   book.rarity = '<b>' + (fish?.rarity ?? FUTURE_RARITIES[(selected - 4) % FUTURE_RARITIES.length]) + '</b>'
-  book.caught = '<b>Caught:  ' + caught.toLocaleString('en-US') + '</b>'
-  book.largest = '<b>Largest:  ' + (entry && caught ? (profile?.largest[entry.species] ?? 0).toLocaleString('en-US') : '--') + '</b>'
-  book.cashValue = '<b>Coin value:  ' + (fish ? fish.mass.toLocaleString('en-US') : '--') + '</b>'
+  book.caught = '<b>Caught:  ' + formatGameNumber(caught) + '</b>'
+  book.largest = '<b>Largest:  ' + (entry && caught ? formatGameNumber(profile?.largest[entry.species] ?? 0) : '--') + '</b>'
+  book.cashValue = '<b>Coin value:  ' + (fish ? formatGameNumber(fish.mass) : '--') + '</b>'
   book.bestTime = '<b>Best Time:  ' + (entry?.bestTime ?? '--') + '</b>'
-  const tiles: Record<string, unknown> = {}
-  for (let i = 0; i < 25; i++) {
-    const tile = sprite(i)
-    tiles['tile' + i + 'Image'] = tile.src
-    tiles['tile' + i + 'Uvs'] = tile.uvs
-    tiles['tile' + i + 'Outline'] = { r: .4, g: .24, b: .11, a: i === selected ? 1 : 0 }
-  }
-  Object.assign(book, tiles)
+  collectionDirty = false; detailsDirty = false
 }

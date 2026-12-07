@@ -26,6 +26,12 @@ export class DialogueCamera {
       guidePosition.y + 1.55, guidePosition.z + forward.z * 2.6)
     const target = Vector3.create(guidePosition.x, guidePosition.y + 1.3, guidePosition.z)
 
+    this.focusPoint(position, target, guidePosition)
+  }
+
+  focusPoint(position: Vector3, target: Vector3, hideCenter: Vector3): void {
+    if (this.focused) return
+
     this.camera ??= engine.addEntity()
     Transform.createOrReplace(this.camera, { position, rotation: Quaternion.fromLookAt(position, target) })
     VirtualCamera.createOrReplace(this.camera, {
@@ -42,7 +48,7 @@ export class DialogueCamera {
     this.avatarArea ??= engine.addEntity()
     const area = Vector3.create(6.4, 4, 6.4)
     Transform.createOrReplace(this.avatarArea, {
-      position: Vector3.create(guidePosition.x, guidePosition.y + 1, guidePosition.z), scale: area
+      position: Vector3.create(hideCenter.x, hideCenter.y + 1, hideCenter.z), scale: area
     })
     AvatarModifierArea.createOrReplace(this.avatarArea, { area, excludeIds: [], modifiers: [AvatarModifierType.AMT_HIDE_AVATARS] })
     this.revealAfter = 0
@@ -53,7 +59,8 @@ export class DialogueCamera {
   release(): void {
     if (!this.focused) return
     const main = MainCamera.getMutableOrNull(engine.CameraEntity)
-    if (main && main.virtualCameraEntity === this.camera) {
+    const ownsCamera = main?.virtualCameraEntity === this.camera
+    if (main && ownsCamera) {
       main.virtualCameraEntity = this.previousCamera && VirtualCamera.has(this.previousCamera) ? this.previousCamera : undefined
     }
     // Boarding and respawn can take ownership of input. Never overwrite their newer lock.

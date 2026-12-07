@@ -43,7 +43,15 @@ export class MovementHints {
     state.jumpVisible = eligible && keyboard && riding && !this.swimPending && this.jumpPending
     state.moveLabel = riding ? 'Swim' : 'Move'
     state.interactLabel = interaction
-    state.interactVisible = keyboard && !blocked && !!interaction
+    // Talk/Ride/Dock are visual E-key hints and never accept touch or click.
+    state.interactVisible = !blocked && !!interaction
+    const mobile = isMobile(), ridePrompt = interaction === 'Ride'
+    state.interactWidth = ridePrompt ? (mobile ? 184 : 168) : mobile ? 144 : 112
+    state.interactHeight = ridePrompt ? (mobile ? 64 : 54) : mobile ? 52 : 36
+    state.interactKeySize = ridePrompt ? (mobile ? 40 : 36) : 24
+    state.interactKeyFontSize = ridePrompt ? (mobile ? 24 : 22) : 14
+    state.interactFontSize = ridePrompt ? 24 : 16
+    state.interactLabelWidth = ridePrompt ? 96 : 64
     if (!state.moveVisible && !state.jumpVisible && !state.interactVisible) return
     const canvas = pickupCanvas()
     const anchor = projectPickup({ x: player.x, y: player.y + (riding ? .5 : 1), z: player.z }, canvas)
@@ -53,11 +61,22 @@ export class MovementHints {
     state.moveTop = Math.max(16, Math.min(canvas.safeHeight - 88, y - 36))
     state.jumpLeft = Math.max(16, Math.min(canvas.safeWidth - 148, x + 80))
     state.jumpTop = Math.max(16, Math.min(canvas.safeHeight - 96, y - 18))
+    // Keep the Talk hint anchored to Rean herself.
     const target = interactionPosition ? projectPickup(interactionPosition, canvas) : null
     state.interactVisible = state.interactVisible && target !== null
     if (target) {
-      state.interactLeft = Math.round(Math.max(16, Math.min(canvas.safeWidth - 128, target.x - canvas.left - 56)))
-      state.interactTop = Math.round(Math.max(16, Math.min(canvas.safeHeight - 52, target.y - canvas.top - 18)))
+      const targetLeft = target.x - canvas.left - state.interactWidth / 2
+      const targetTop = target.y - canvas.top - state.interactHeight / 2
+      if (interaction === 'Talk' && (targetLeft < 16 || targetTop < 16
+        || targetLeft + state.interactWidth > canvas.safeWidth - 16
+        || targetTop + state.interactHeight > canvas.safeHeight - 16)) {
+        state.interactVisible = false
+        return
+      }
+      state.interactLeft = Math.round(Math.max(16, Math.min(canvas.safeWidth - state.interactWidth - 16,
+        target.x - canvas.left - state.interactWidth / 2)))
+      state.interactTop = Math.round(Math.max(16, Math.min(canvas.safeHeight - state.interactHeight - 16,
+        target.y - canvas.top - state.interactHeight / 2)))
     }
   }
 }

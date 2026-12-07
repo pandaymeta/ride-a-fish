@@ -1,10 +1,11 @@
 import { AvatarEmoteCommand, AvatarLocomotionSettings, ColliderLayer, EmoteState, engine, Entity,
   getWorldPosition, GltfContainer, InputModifier, MainCamera, Transform } from '@dcl/sdk/ecs'
 import { Vector3 } from '@dcl/sdk/math'
+import { isMobile } from '@dcl/sdk/platform'
 import { movePlayerTo, stopEmote } from '~system/RestrictedActions'
 import { getSceneInformation } from '~system/Runtime'
 import { BOARDING_SPOTS } from '../shared/boarding'
-import { SEA_Y, SPEED } from '../shared/config'
+import { SEA_Y } from '../shared/config'
 import { ArenaView } from './view'
 import { playBoardingWalk, playRiderSittingPose, RIDER_SITTING_ANIMATION } from './riderPose'
 import type { DockLanding } from '../shared/dockSurfaces'
@@ -17,6 +18,18 @@ const BRIDGE_COLLIDER_MODELS = new Set([
   'Wooden_Pillar_02A-walkable.glb'
 ])
 const SITTING_POSE_RETRY_MS = 500
+const LEGACY_MOBILE_POSE_REFRESH_MS = 1500
+const RIDER_INPUT_LOCK = {
+  disableAll: true, disableWalk: true, disableJog: true, disableRun: true,
+  disableJump: true, disableEmote: true, disableDoubleJump: true, disableGliding: true
+}
+// FishMount reads input itself. The avatar controller must never walk or jump off the fish.
+const RIDER_LOCOMOTION = {
+  walkSpeed: 0, jogSpeed: 0, runSpeed: 0, jumpHeight: 0, runJumpHeight: 0,
+  doubleJumpHeight: 0, glidingSpeed: 0, glidingFallingSpeed: 0, hardLandingCooldown: 0
+}
+const RIDER_INPUT_KEYS = Object.keys(RIDER_INPUT_LOCK) as (keyof typeof RIDER_INPUT_LOCK)[]
+const RIDER_LOCOMOTION_KEYS = Object.keys(RIDER_LOCOMOTION) as (keyof typeof RIDER_LOCOMOTION)[]
 
 export class FishForm {
   fishId: number | undefined
@@ -29,6 +42,8 @@ export class FishForm {
   private sittingPoseHash?: string
   private sittingPoseRequest?: Promise<void>
   private sittingPoseRetryAt = 0
+  private sittingPoseRequestedAt = 0
+  private sittingLifecycleReported = false
   private previousInput: ReturnType<typeof InputModifier.getOrNull> = null
   private previousLocomotion: ReturnType<typeof AvatarLocomotionSettings.getOrNull> = null
 
@@ -43,8 +58,10 @@ export class FishForm {
       if (!this.keepSitting || !command) return
       const started = (command.state ?? EmoteState.ES_STARTED) === EmoteState.ES_STARTED
       const isSceneEmote = command.emoteUrn.startsWith('urn:decentraland:off-chain:scene-emote:')
-      const sitting = command.emoteUrn === RIDER_SITTING_ANIMATION || (command.loop && isSceneEmote
-        && (!this.sittingPoseHash || command.emoteUrn.endsWith(`-${this.sittingPoseHash}-true`)))
+      // Interrupted Android events retain the sitting URN but clear the loop flag.
+      const sitting = command.emoteUrn.toLowerCase() === RIDER_SITTING_ANIMATION.toLowerCase() || (isSceneEmote
+        && !!this.sittingPoseHash && command.emoteUrn.endsWith(`-${this.sittingPoseHash}-true`))
+      if (sitting && command.state !== undefined) this.sittingLifecycleReported = true
       if (sitting || started) this.needsSittingPose = !sitting || !started
     })
   }
@@ -53,7 +70,7 @@ export class FishForm {
     try {
       // Explorer can return scene metadata directly, while other runtimes use a Promise.
       const scene = await getSceneInformation({})
-      this.sittingPoseHash = scene.content.find(asset => asset.file === RIDER_SITTING_ANIMATION)?.hash
+      this.sittingPoseHash = scene.content.find(asset => asset.file.toLowerCase() === RIDER_SITTING_ANIMATION.toLowerCase())?.hash
     } catch {
       // Keep using the scene-emote fallback when metadata is unavailable.
     }
@@ -68,9 +85,11 @@ export class FishForm {
     console.log('[BOARDING] Beginning dock step.', id)
     const facing = Vector3.create(fish.state.x + Math.sin(fish.state.yaw) * 10, SEA_Y,
       fish.state.z + Math.cos(fish.state.yaw) * 10)
-    this.previousInput = InputModifier.getOrNull(engine.PlayerEntity)
-    this.previousLocomotion = AvatarLocomotionSettings.getOrNull(engine.PlayerEntity)
-    InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableAll: true }) })
+    const input = InputModifier.getOrNull(engine.PlayerEntity)
+    const locomotion = AvatarLocomotionSettings.getOrNull(engine.PlayerEntity)
+    this.previousInput = input ? JSON.parse(JSON.stringify(input)) : null
+    this.previousLocomotion = locomotion ? JSON.parse(JSON.stringify(locomotion)) : null
+    InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard(RIDER_INPUT_LOCK) })
     try {
       const seat = this.view.mountLocalFish(id, () => { this.needsSittingPose = true })
       // Keep the current camera while the real avatar steps over the dock edge.
@@ -83,22 +102,19 @@ export class FishForm {
         Math.max(start.y, seat.y) + 0.16, start.z + (seat.z - start.z) * 0.45)
       this.transition = movePlayerTo({ newRelativePosition: step, duration: 0.4, avatarTarget: facing })
       const first = await this.transition as { success?: boolean }
-      if (first.success === false) throw new Error('The boarding step was interrupted.')
+      if (first?.success === false) throw new Error('The boarding step was interrupted.')
       if (operation !== this.operation) return false
       this.ignoreDockCollision()
       this.transition = movePlayerTo({ newRelativePosition: seat, duration: 0.5, avatarTarget: facing })
       const landed = await this.transition as { success?: boolean }
-      if (landed.success === false) throw new Error('The boarding landing was interrupted.')
+      if (landed?.success === false) throw new Error('The boarding landing was interrupted.')
       await stopEmote({})
       if (operation !== this.operation) return false
       const seated = await this.view.waitForLocalFishSeat(id)
       if (operation !== this.operation) return false
       if (!seated) throw new Error('Could not settle the avatar on its fish.')
-      AvatarLocomotionSettings.createOrReplace(engine.PlayerEntity, {
-        walkSpeed: 3, jogSpeed: SPEED, runSpeed: SPEED,
-        jumpHeight: 0, runJumpHeight: 0, doubleJumpHeight: 0, hardLandingCooldown: 0
-      })
-      InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableAll: true }) })
+      AvatarLocomotionSettings.createOrReplace(engine.PlayerEntity, RIDER_LOCOMOTION)
+      InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard(RIDER_INPUT_LOCK) })
       this.keepSitting = true
       this.needsSittingPose = false
       this.sittingPoseRetryAt = 0
@@ -128,8 +144,14 @@ export class FishForm {
   }
 
   updateRiderPose(): void {
-    if (!this.keepSitting || !this.needsSittingPose || this.sittingPoseRequest || !this.view.localRiderSeated) return
+    if (!this.keepSitting) return
+    this.enforceRiderControls()
+    if (this.sittingPoseRequest || !this.view.localRiderSeated) return
     const now = Date.now()
+    // Older mobile clients do not report when locomotion cancels a scene emote.
+    const legacyRefresh = isMobile() && !this.sittingLifecycleReported
+      && now - this.sittingPoseRequestedAt >= LEGACY_MOBILE_POSE_REFRESH_MS
+    if (!this.needsSittingPose && !legacyRefresh) return
     if (now < this.sittingPoseRetryAt) return
     this.sittingPoseRetryAt = now + SITTING_POSE_RETRY_MS
     this.needsSittingPose = false
@@ -140,8 +162,21 @@ export class FishForm {
   }
 
   private requestSittingPose(): Promise<void> {
+    this.sittingPoseRequestedAt = Date.now()
     this.sittingPoseRequest = playRiderSittingPose().finally(() => { this.sittingPoseRequest = undefined })
     return this.sittingPoseRequest
+  }
+
+  private enforceRiderControls(): void {
+    const mode = InputModifier.getOrNull(engine.PlayerEntity)?.mode
+    if (mode?.$case !== 'standard'
+      || RIDER_INPUT_KEYS.some(key => !mode.standard[key])) {
+      InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard(RIDER_INPUT_LOCK) })
+    }
+    const locomotion = AvatarLocomotionSettings.getOrNull(engine.PlayerEntity)
+    if (!locomotion || RIDER_LOCOMOTION_KEYS.some(key => locomotion[key] !== 0)) {
+      AvatarLocomotionSettings.createOrReplace(engine.PlayerEntity, RIDER_LOCOMOTION)
+    }
   }
 
   async disembark(id: number, landing: DockLanding): Promise<boolean> {
@@ -166,11 +201,11 @@ export class FishForm {
         Math.max(start.y, landing.y) + 0.25, start.z + (landing.z - start.z) * 0.55)
       this.transition = movePlayerTo({ newRelativePosition: step, duration: 0.35, avatarTarget: facing })
       const first = await this.transition as { success?: boolean }
-      if (first.success === false) throw new Error('The dock step was interrupted.')
+      if (first?.success === false) throw new Error('The dock step was interrupted.')
       if (operation !== this.operation) return false
       this.transition = movePlayerTo({ newRelativePosition: landing, duration: 0.45, avatarTarget: facing })
       const result = await this.transition as { success?: boolean }
-      if (result.success === false) throw new Error('The dock landing was interrupted.')
+      if (result?.success === false) throw new Error('The dock landing was interrupted.')
       if (operation !== this.operation) return false
       await this.view.releaseLocalFish(id, false)
       await stopEmote({})

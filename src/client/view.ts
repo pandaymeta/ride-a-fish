@@ -2,11 +2,12 @@ import { FISH_SWIM_CLIP } from '../shared/fishAssets'
 import { Animator, AvatarAnchorPointType, AvatarAttach, EngineInfo, engine, Entity, GltfContainer, InputAction, inputSystem, Material,
   MeshRenderer, PlayerIdentityData, Transform, VisibilityComponent } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
-import { ARENA_MAX_PLAYER_Y, PLAYER_SKINS, SEA_Y, SPECIES } from '../shared/config'
+import { isMobile } from '@dcl/sdk/platform'
+import { PLAYER_SKINS, SEA_Y, SPECIES } from '../shared/config'
 import { isShark } from '../shared/shark'
 import type { SharkTouch } from '../shared/messages'
 import { SharkMotion } from './sharkMotion'
-import { fishBodyScale, fishWaterHeight, riderSeatOffsetY } from '../shared/fishGeometry'
+import { fishBodyScale, fishMaxRiderY, fishWaterHeight, riderSeatOffsetY } from '../shared/fishGeometry'
 import { fishInEatingContact } from '../shared/eating'
 import { NPC_SLOTS } from '../shared/npcs'
 import { areaAtPoint } from '../shared/areaBalance'
@@ -20,8 +21,7 @@ import { PickupPrediction } from './pickupPrediction'
 import type { LocalPickup } from './pickupPrediction'
 import type { LocalPowerControls } from './powerups'
 import { FishPowerEffects } from './fishPowerEffects'
-import { FishPowerBadges } from './fishPowerBadges'
-import { FishWaterEffects } from './fishWaterEffects'
+import { FishWaterEffectsPool, WaterEffectCandidate } from './fishWaterEffectsPool'
 
 const FOOD_MATERIAL = {
   albedoColor: { r: 101 / 255, g: 235 / 255, b: 53 / 255, a: 1 },
@@ -33,7 +33,7 @@ const REMOTE_RIDER_DETACH_DISTANCE = 12
 const AVATAR_POSITION_ANCHOR_LIFT = 0.75
 
 interface FishView {
-  root: Entity; body: Entity; waveMotion?: FishWaveMotion; jump?: FishJump; sharkMotion?: SharkMotion; powerEffects?: FishPowerEffects; waterEffects?: FishWaterEffects; label?: Entity; rarityBadge?: NpcRarityBadge; scale: number; state: FishState
+  root: Entity; body: Entity; waveMotion?: FishWaveMotion; jump?: FishJump; sharkMotion?: SharkMotion; powerEffects?: FishPowerEffects; waterCandidate?: WaterEffectCandidate; label?: Entity; rarityBadge?: NpcRarityBadge; scale: number; state: FishState
   authored: boolean; moving: boolean; animationSpeed: number; npcPlaying?: boolean
   attached: boolean; lastX: number; lastZ: number; movingUntil: number
   riderAnchor?: { entity: Entity; lift?: number }
@@ -55,7 +55,10 @@ export class ArenaView {
   private prediction = new PickupPrediction((kind, id, visible) => this.pickupVisibility(kind, id, visible),
     pickup => this.contact(pickup))
   private playerNumbers = new PlayerFishNumbers()
-  private powerBadges = new FishPowerBadges()
+  private readonly waterEffects = new FishWaterEffectsPool(isMobile())
+  private readonly waterCandidates: WaterEffectCandidate[] = []
+  private readonly playerStates: FishState[] = []
+  private readonly remotePlayers = new Map<string, { position: Vector3; rotation: Quaternion }>()
   private numberClock = 0
   private mount?: FishMount
   private mountedFish?: number
@@ -72,6 +75,9 @@ export class ArenaView {
     const entity = kind === 'food' ? this.food.get(id) : this.fish.get(id)?.root
     return entity !== undefined && (VisibilityComponent.getOrNull(entity)?.visible ?? true)
   }
+
+  get localMountRoot(): Entity | undefined { return this.mount?.root }
+  get localSeatHeight(): number { return this.mount ? this.mount.seatHeight + 0.05 : 0 }
 
   get localFishPosition(): Vector3 | undefined {
     return this.mount ? Transform.get(this.mount.root).position : undefined
@@ -127,7 +133,7 @@ export class ArenaView {
     view.jump?.reset()
     this.mount = new FishMount(view.root, () => PLAYER_SKINS[view.state.skin].height * view.scale,
       () => Math.max(0.9, view.scale * 0.7 + 0.1), onReseated, () => view.state.mass)
-    return this.mount.position
+    return this.mount.landingPosition
   }
 
   get localFishAirborne(): boolean {
@@ -165,7 +171,7 @@ export class ArenaView {
       this.npcTargets = this.npcTargets.filter(fish => fish.id !== target)
       const view = this.fish.get(target)
       if (view?.authored) {
-        view.waterEffects?.dispose()
+        this.waterEffects.release(target)
         this.setNpcAnimation(view, false)
         VisibilityComponent.createOrReplace(view.root, { visible: false })
         view.rarityBadge?.dispose()
@@ -173,6 +179,14 @@ export class ArenaView {
         this.fish.delete(target)
       }
     }
+  }
+
+  resetSnapshotState(): void {
+    this.prediction.clear()
+    this.confirmedMass = 0
+    this.confirmedFood.clear()
+    this.confirmedFish.clear()
+    this.apply({ runId: '', tick: 0, fish: [], food: [] })
   }
 
   apply(snapshot: ArenaSnapshot, keepFish?: number): void {
@@ -199,7 +213,7 @@ export class ArenaView {
       if (!present.has(id) && id !== keepFish) {
         view.rarityBadge?.dispose()
         view.powerEffects?.dispose()
-        view.waterEffects?.dispose()
+        this.waterEffects.release(id)
         if (view.authored) {
           this.setNpcAnimation(view, false)
           VisibilityComponent.createOrReplace(view.root, { visible: false })
@@ -253,27 +267,29 @@ export class ArenaView {
     }
   }
 
-  update(dt: number, myMass: number, myFishId?: number, followPlayer = false, predictPickups = followPlayer, localPower?: LocalPowerControls): void {
-    this.mount?.update(dt, localPower?.speedMultiplier ?? 1, followPlayer && predictPickups)
+  update(dt: number, myMass: number, myFishId?: number, followPlayer = false, predictPickups = followPlayer, localPower?: LocalPowerControls, controlsBlocked = false): void {
+    this.mount?.update(dt, localPower?.speedMultiplier ?? 1, followPlayer && predictPickups && !controlsBlocked)
     const alpha = 1 - Math.exp(-dt * 14)
-    const playerStates: FishState[] = []
+    const playerStates = this.playerStates
+    playerStates.length = 0
+    this.waterCandidates.length = 0
     this.numberClock += dt
     const updateNumbers = this.numberClock >= NUMBER_UPDATE_INTERVAL
     if (updateNumbers) this.numberClock = 0
     const camera = Transform.getOrNull(engine.CameraEntity)?.position
     const local = Transform.getOrNull(engine.PlayerEntity)?.position
-    if (predictPickups && followPlayer && this.localRiderSeated && myFishId !== undefined && local && local.y <= ARENA_MAX_PLAYER_Y) {
-      const mine = this.fish.get(myFishId)
-      const position = mine && this.mount && this.mountedFish === myFishId ? Transform.get(mine.root).position : local
+    const mine = myFishId === undefined ? undefined : this.fish.get(myFishId)
+    if (predictPickups && followPlayer && this.localRiderSeated && mine && local && local.y <= fishMaxRiderY(mine.state)) {
+      const position = this.mount && this.mountedFish === myFishId ? Transform.get(mine.root).position : local
       this.prediction.update(dt, position, Math.max(myMass, this.confirmedMass), this.foodTargets, this.npcTargets, this.npcPickupPosition)
     } else this.prediction.clear()
     const waveTime = Date.now() * 0.001
     const sceneVisible = !EngineInfo.getOrNull(engine.RootEntity)?.sceneHidden
-    const remotePlayers = new Map<string, { position: Vector3; rotation: Quaternion }>()
+    const remotePlayers = this.remotePlayers
+    remotePlayers.clear()
     for (const [entity, identity, transform] of engine.getEntitiesWith(PlayerIdentityData, Transform)) {
       if (entity !== engine.PlayerEntity) remotePlayers.set(identity.address.toLowerCase(), transform)
     }
-    this.powerBadges.beginFrame()
     for (const [id, view] of this.fish) {
       const boosting = id === myFishId ? !!localPower?.boosting : (view.state.boost ?? 0) > 0
       const rider = view.state.owner && view.state.boardState === 2 && id !== myFishId && id !== this.mountedFish
@@ -281,7 +297,7 @@ export class ArenaView {
       const remotePosition = rider?.position
       // The avatar can return to shore before its fish's final snapshot arrives.
       const range = view.riderAnchor?.lift === undefined ? REMOTE_RIDER_ATTACH_DISTANCE : REMOTE_RIDER_DETACH_DISTANCE
-      const riderPosition = remotePosition && remotePosition.y >= SEA_Y - 0.75 && remotePosition.y <= ARENA_MAX_PLAYER_Y
+      const riderPosition = remotePosition && remotePosition.y >= SEA_Y - 0.75 && remotePosition.y <= fishMaxRiderY(view.state)
         && Math.hypot(remotePosition.x - view.state.x, remotePosition.z - view.state.z) < range
         ? remotePosition : undefined
       if (!riderPosition) this.clearRiderAnchor(view)
@@ -349,7 +365,7 @@ export class ArenaView {
       }
       const localMount = id === this.mountedFish && !!this.mount
       const jumpReady = localMount && followPlayer && predictPickups && this.localRiderSeated && !this.mount!.awaitingMovementRelease
-      if (view.jump?.update(dt, jumpReady, localMount && inputSystem.isPressed(InputAction.IA_JUMP))) {
+      if (view.jump?.update(dt, jumpReady && !controlsBlocked, localMount && inputSystem.isPressed(InputAction.IA_JUMP))) {
         void room.send('jump', { fishId: id })
       }
       const jumpHeight = view.jump?.height ?? 0
@@ -369,22 +385,20 @@ export class ArenaView {
           if (local) this.updateRiderAnchor(view, riderPosition, local, seatOffset, tilt)
         }
       }
-      if (view.waterEffects) {
+      if (view.waterCandidate) {
         const height = view.state.owner ? PLAYER_SKINS[view.state.skin].height : SPECIES[view.state.species].height
         const visible = view.state.boardState === 2 && sceneVisible && (id !== myFishId || followPlayer)
           && (VisibilityComponent.getOrNull(view.root)?.visible ?? true) && !this.prediction.hidden(1, id)
         const fast = boosting || (isShark(view.state) && (view.state.motion ?? 0) > 0)
-        view.waterEffects.update(dt, height * view.scale, fast, visible, camera, jumpHeight,
-          jumpReady ? this.localSplash : undefined)
+        const candidate = view.waterCandidate
+        candidate.bodyHeight = height * view.scale; candidate.fast = fast; candidate.boosting = boosting; candidate.mass = view.state.mass; candidate.allowed = visible
+        candidate.local = id === myFishId; candidate.jumpHeight = jumpHeight
+        candidate.onSplash = jumpReady ? this.localSplash : undefined
+        this.waterCandidates.push(candidate)
       }
       if (view.powerEffects) {
         const shielded = (view.state.powerShield ?? 0) > 0 || (id === myFishId && !!localPower?.shieldPreview)
         view.powerEffects.update(shielded, boosting)
-        if (sceneVisible && (id !== myFishId || followPlayer)
-          && (VisibilityComponent.getOrNull(view.root)?.visible ?? true)) {
-          const shieldSeconds = Math.max(view.state.powerShield ?? 0, id === myFishId && localPower?.shieldPreview ? 30 : 0)
-          this.powerBadges.show(view.root, shieldSeconds, view.state.boost ?? 0, view.scale, id === myFishId)
-        }
       }
       if (view.state.owner) {
         if (view.state.boardState === 2 && (id !== myFishId || followPlayer)) playerStates.push(view.state)
@@ -397,7 +411,9 @@ export class ArenaView {
         view.rarityBadge?.update(view.label, size, view.scale, height)
       }
     }
-    this.powerBadges.endFrame()
+    // Wave and jump motion must finish before updating the mobile rider's level floor.
+    this.mount?.syncSupport()
+    this.waterEffects.update(dt, this.waterCandidates, camera)
     this.playerNumbers.update(dt, playerStates, myMass)
   }
 
@@ -512,8 +528,10 @@ export class ArenaView {
     const sharkMotion = isShark(state) ? new SharkMotion() : undefined
     sharkMotion?.push(tick, state)
     const powerEffects = authored ? undefined : new FishPowerEffects(body)
-    const waterEffects = !authored || isShark(state) ? new FishWaterEffects(root) : undefined
-    return { root, body, waveMotion, jump, sharkMotion, powerEffects, waterEffects, label, rarityBadge, state, scale, authored, moving: false, animationSpeed,
+    const waterCandidate: WaterEffectCandidate | undefined = !authored || isShark(state)
+      ? { id: state.id, root, bodyHeight: 0, fast: false, boosting: false, allowed: false, local: false,
+        shark: isShark(state), jumpHeight: 0, distance: Infinity } : undefined
+    return { root, body, waveMotion, jump, sharkMotion, powerEffects, waterCandidate, label, rarityBadge, state, scale, authored, moving: false, animationSpeed,
       attached: false, lastX: state.x, lastZ: state.z, movingUntil: 0 }
   }
 }

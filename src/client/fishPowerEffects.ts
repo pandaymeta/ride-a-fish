@@ -37,8 +37,8 @@ export class FishPowerEffects {
       GltfNodeModifiers.createOrReplace(this.body, { modifiers: [{ path: '',
         material: { material: { $case: 'pbr', pbr: {
           texture: Material.Texture.Common({ src: BOOST_TEXTURE }),
-          albedoColor: { r: 1, g: 0.28, b: 0.25, a: 0.65 },
-          metallic: 0, roughness: 0.85, transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND
+          albedoColor: { r: 1, g: 0.28, b: 0.25, a: 1 },
+          metallic: 0, roughness: 0.85, transparencyMode: MaterialTransparencyMode.MTM_OPAQUE
         } } }
       }] })
     } else this.restoreMaterial()
@@ -55,7 +55,7 @@ export class FishPowerEffects {
     Transform.create(bubble, { parent: this.body, scale: Vector3.create(BUBBLE_DIAMETER, BUBBLE_DIAMETER, BUBBLE_DIAMETER) })
     MeshRenderer.setSphere(bubble)
     Material.setPbrMaterial(bubble, {
-      albedoColor: { r: 1, g: 0.34, b: 0.64, a: 0.23 },
+      albedoColor: { r: 0.08, g: 0.42, b: 1, a: 0.23 },
       castShadows: false,
       metallic: 0,
       roughness: 0.35,

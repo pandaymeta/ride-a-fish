@@ -1,12 +1,13 @@
 import { LAGOON_CENTER_X, LAGOON_CENTER_Z } from './lagoon'
-import { oceanAreaIndex } from './oceanAreas'
+import { oceanAreaIndexSquared } from './oceanAreas'
 
 export const AREA_FOOD_COUNTS = [20, 30] as const
 export const AREA_FOOD_GROWTH = [1, 5] as const
 const NPC_GROWTH = [[2, 6, 18], [10, 25, 75]] as const
 
 export function areaAtPoint(point: { x: number; z: number }): number {
-  return oceanAreaIndex(Math.hypot(point.x - LAGOON_CENTER_X, point.z - LAGOON_CENTER_Z))
+  const dx = point.x - LAGOON_CENTER_X, dz = point.z - LAGOON_CENTER_Z
+  return oceanAreaIndexSquared(dx * dx + dz * dz)
 }
 
 export function foodGrowthAt(point: { x: number; z: number }): number {

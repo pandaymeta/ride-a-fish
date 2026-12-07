@@ -79,7 +79,7 @@ export class StoolSeating {
       const moved = await movePlayerTo({ newRelativePosition: this.rootPosition, duration: 0.4,
         avatarTarget: Vector3.add(this.rootPosition, Vector3.scale(this.facing, 3)) })
       if (operation !== this.operation) return
-      if (!moved.success) throw new Error('Could not reach the stool.')
+      if (moved?.success === false) throw new Error('Could not reach the stool.')
       await this.wait(250)
       if (operation !== this.operation) return
       await this.playPose()
@@ -93,7 +93,7 @@ export class StoolSeating {
         const aligned = await movePlayerTo({ newRelativePosition: this.rootPosition, duration: 0.2,
           avatarTarget: Vector3.add(this.rootPosition, Vector3.scale(this.facing, 3)) })
         if (operation !== this.operation) return
-        if (!aligned.success) throw new Error('Could not align the stool seat.')
+        if (aligned?.success === false) throw new Error('Could not align the stool seat.')
       }
       await this.wait(250)
       if (operation !== this.operation) return
@@ -165,7 +165,7 @@ export class StoolSeating {
 
   private async playPose(): Promise<void> {
     const result = await triggerSceneEmote({ src: SITTING_ANIMATION, loop: true })
-    if (!result.success) throw new Error('Could not play the stool sitting animation.')
+    if (result?.success === false) throw new Error('Could not play the stool sitting animation.')
   }
 
   private wait(ms: number): Promise<void> {

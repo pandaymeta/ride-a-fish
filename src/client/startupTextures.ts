@@ -1,5 +1,5 @@
 import {
-  AssetLoad, assetLoadLoadingStateSystem, engine, GltfContainer, GltfNodeModifiers, LoadingState, Transform
+  AssetLoad, assetLoadLoadingStateSystem, engine, Entity, GltfContainer, GltfNodeModifiers, LoadingState, Transform
 } from '@dcl/sdk/ecs'
 import { POWERUP_ICONS } from '../shared/powerups'
 
@@ -16,17 +16,29 @@ export const BOOST_TEXTURE = 'assets/Images/KOFTE/Fish_05-boost.jpg'
 export const FOOTPRINT_TEXTURE = 'assets/Images/sand-footprint.png'
 export const SWIM_RIPPLES_TEXTURE = 'assets/Images/reference-swim-ripples.png'
 export const SWIM_SPRAY_TEXTURE = 'assets/Images/reference-swim-spray.png'
+export const DISCOVERY_SUNRAY_TEXTURE = 'assets/Images/ui/fish-discovery-sunray.png'
+export const BOOST_SPLASH_TEXTURE = 'assets/Images/rounded-white-cyan-foam-v2.png'
+export const PICKUP_SPARKLE_TEXTURE = 'assets/Images/pickup-sparkle.png'
+export const DISCOVERY_PORTRAITS = [
+  'assets/Images/ui/book/fish-07-uniform.png',
+  'assets/Images/ui/book/fish-17-uniform.png',
+  'assets/Images/ui/book/fish-06-uniform.png',
+  '',
+  'assets/Images/ui/book/fish-20-uniform.png'
+]
 
-const firstUseTextures = [COIN_TEXTURE, INDEX_ICON, FOOTPRINT_TEXTURE, SWIM_RIPPLES_TEXTURE, SWIM_SPRAY_TEXTURE]
-const textures = [
-  ...firstUseTextures, INDEX_BOOK, INDEX_TILE, INDEX_SILHOUETTES,
+const firstUseTextures = [COIN_TEXTURE, INDEX_ICON, FOOTPRINT_TEXTURE,
+  SWIM_RIPPLES_TEXTURE, SWIM_SPRAY_TEXTURE, BOOST_SPLASH_TEXTURE, PICKUP_SPARKLE_TEXTURE]
+const priorityTextures = [...firstUseTextures, DISCOVERY_SUNRAY_TEXTURE, ...DISCOVERY_PORTRAITS.filter(Boolean)]
+const backgroundTextures = [INDEX_BOOK, INDEX_TILE, INDEX_SILHOUETTES,
   GUIDE_FRAME, GUIDE_NAMEPLATE, GUIDE_BUTTON, QUEST_FRAME, BOOST_TEXTURE, ...POWERUP_ICONS,
   'assets/Images/ui/book/stat-hook.png', 'assets/Images/ui/book/stat-ruler.png',
-  'assets/Images/ui/book/stat-coin.png', 'assets/Images/ui/book/stat-clock.png',
-  ...['07', '17', '06', '20'].map(id => 'assets/Images/ui/book/fish-' + id + '-uniform.png')
-]
+  'assets/Images/ui/book/stat-coin.png', 'assets/Images/ui/book/stat-clock.png']
 const loaded = new Set<string>()
+const MAX_ATTEMPTS = 3
+const REQUEST_TIMEOUT_MS = 20_000
 let waiting = true
+let started = false
 
 export function waitingForTextures(): boolean {
   return waiting
@@ -37,56 +49,91 @@ export function textureReady(path: string): boolean {
 }
 
 export function preloadStartupTextures(): void {
-  const pending = new Set(textures)
-  const failed = new Set<string>()
-  const retry = new Set<string>()
+  if (started) return
+  started = true
   const startedAt = Date.now()
-  let retried = false
-  let loader = request(textures)
+  const requests = new Map<string, { attempts: number; requestedAt: number; retryAt: number; pending: boolean; failed: boolean }>()
+  const loaders: { entity: Entity; outstanding: Set<string> }[] = []
+  let backgroundStarted = false
+  let warned = false
+  let clock = 0
+  for (const path of [...priorityTextures, ...backgroundTextures]) {
+    requests.set(path, { attempts: 0, requestedAt: 0, retryAt: 0, pending: false, failed: false })
+  }
 
-  function request(assets: string[]) {
-    const entity = engine.addEntity()
-    Transform.create(entity)
-    assetLoadLoadingStateSystem.registerAssetLoadLoadingStateEntity(entity, ({ asset, currentState }) => {
-      if (currentState === LoadingState.FINISHED) {
-        loaded.add(asset)
-        pending.delete(asset)
-      } else if (currentState === LoadingState.NOT_FOUND) {
-        if (pending.delete(asset)) failed.add(asset)
-      } else if (currentState === LoadingState.FINISHED_WITH_ERROR && pending.delete(asset)) {
-        if (retried) failed.add(asset)
-        else retry.add(asset)
+  function request(paths: string[]): void {
+    // Each new request has its own event buffer, including retries of a stalled load.
+    for (let offset = 0; offset < paths.length; offset += 40) {
+      const assets = paths.slice(offset, offset + 40)
+      const attempts = new Map<string, number>()
+      for (const path of assets) {
+        const entry = requests.get(path)!
+        entry.attempts++; entry.requestedAt = Date.now(); entry.pending = true
+        attempts.set(path, entry.attempts)
       }
-    })
-    AssetLoad.create(entity, { assets })
-    return entity
-  }
-
-  function finish() {
-    waiting = false
-    engine.removeSystem(check)
-    assetLoadLoadingStateSystem.removeAssetLoadLoadingStateEntity(loader)
-    if (pending.size || failed.size || retry.size) {
-      console.log('[TEXTURES] Startup textures unavailable:', JSON.stringify({ pending: [...pending], failed: [...failed, ...retry] }))
+      const entity = engine.addEntity()
+      const outstanding = new Set(assets)
+      loaders.push({ entity, outstanding })
+      Transform.create(entity)
+      assetLoadLoadingStateSystem.registerAssetLoadLoadingStateEntity(entity, ({ asset, currentState }) => {
+        const entry = requests.get(asset)
+        if (!entry || !attempts.has(asset)) return
+        if (currentState === LoadingState.FINISHED) {
+          // A late success from an earlier attempt is still useful.
+          loaded.add(asset); entry.pending = false; entry.failed = false
+          outstanding.delete(asset)
+        } else if (currentState === LoadingState.NOT_FOUND || currentState === LoadingState.FINISHED_WITH_ERROR) {
+          outstanding.delete(asset)
+          if (loaded.has(asset) || entry.attempts !== attempts.get(asset)) return
+          entry.pending = false; entry.retryAt = Date.now() + 1_000
+          entry.failed = entry.attempts >= MAX_ATTEMPTS
+          if (entry.failed) console.log('[TEXTURES] Texture unavailable after retries:', asset)
+        }
+      })
+      AssetLoad.create(entity, { assets })
     }
-    // Keep the loader entities alive so Explorer can keep the textures warm for this visit.
   }
 
-  function check() {
-    const elapsed = Date.now() - startedAt
-    // Cap the startup overlay. Each effect also waits for its own textures.
-    if (elapsed >= 5_000 || firstUseTextures.every(textureReady)) waiting = false
-    if (elapsed >= 20_000) { finish(); return }
-    if (pending.size) return
-    if (!retry.size) { finish(); return }
-    retried = true
-    assetLoadLoadingStateSystem.removeAssetLoadLoadingStateEntity(loader)
-    const assets = [...retry]
-    retry.clear()
-    for (const asset of assets) pending.add(asset)
-    loader = request(assets)
+  function check(dt: number): void {
+    clock += dt
+    if (clock < .25) return
+    clock = 0
+    const now = Date.now(), elapsed = now - startedAt
+    // Give the small wake, sparkle and discovery images a head start over the book.
+    if (!backgroundStarted && (elapsed >= 2_000 || priorityTextures.every(textureReady))) {
+      backgroundStarted = true
+      request(backgroundTextures)
+    }
+    waiting = elapsed < 5_000 && !firstUseTextures.every(textureReady)
+    const retry: string[] = []
+    for (const [path, entry] of requests) {
+      if (loaded.has(path) || entry.failed || entry.attempts === 0) continue
+      if (entry.pending && now - entry.requestedAt >= REQUEST_TIMEOUT_MS) {
+        entry.pending = false; entry.retryAt = now
+        entry.failed = entry.attempts >= MAX_ATTEMPTS
+        if (entry.failed) console.log('[TEXTURES] Texture still unconfirmed after retries:', path)
+      }
+      if (!entry.pending && !entry.failed && now >= entry.retryAt) retry.push(path)
+    }
+    if (retry.length) request(retry)
+    for (let i = loaders.length - 1; i >= 0; i--) if (!loaders[i].outstanding.size) {
+      assetLoadLoadingStateSystem.removeAssetLoadLoadingStateEntity(loaders[i].entity)
+      loaders.splice(i, 1)
+    }
+    const pending = [...requests].filter(([path, entry]) => !loaded.has(path) && !entry.failed).map(([path]) => path)
+    if (elapsed >= 20_000 && pending.length && !warned) {
+      warned = true
+      console.log('[TEXTURES] Still loading in background:', JSON.stringify(pending))
+    }
+    if (backgroundStarted && !pending.length) {
+      waiting = false
+      engine.removeSystem(check)
+      // Retain AssetLoad entities to keep their textures resident. Callbacks on
+      // stalled requests remain bounded and can still accept a late completion.
+    }
   }
 
+  request(priorityTextures)
   engine.addSystem(check)
 }
 

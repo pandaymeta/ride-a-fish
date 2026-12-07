@@ -70,15 +70,15 @@ export async function loadSceneLayout(): Promise<void> {
     area.outerRadius = pose.scale.x
   })
   if (OCEAN_AREAS.some((area, i) => i > 0 && area.outerRadius <= OCEAN_AREAS[i - 1].outerRadius)) throw new Error('Ocean area radii must increase.')
-  setLagoonRadius(OCEAN_AREAS[5].outerRadius)
+  setLagoonRadius(OCEAN_AREAS[OCEAN_AREAS.length - 1].outerRadius)
   const entryOffset = OCEAN_AREAS[0].outerRadius * 0.55
   ENTRY_POINTS.forEach((entry, index) => {
     entry.x = position.x + (index % 2 ? 1 : -1) * entryOffset
     entry.z = position.z + (index < 2 ? 1 : -1) * entryOffset
   })
   console.log('[LAYOUT] Circular arena:', JSON.stringify({ center: { x: LAGOON_CENTER_X, z: LAGOON_CENTER_Z },
-    radius: LAGOON_RADIUS, commonRadius: OCEAN_AREAS[0].outerRadius }))
-  console.log('[AREAS] Collector fish, food, and Hammerhead: Common + Uncommon.', JSON.stringify(OCEAN_AREAS.map(a => ({ name: a.name, radius: a.outerRadius, size: a.requiredSize }))))
+    radius: LAGOON_RADIUS, safeRadius: OCEAN_AREAS[0].outerRadius }))
+  console.log('[AREAS] Safe Zone: no PvP. Danger Zone: size 100, PvP enabled.', JSON.stringify(OCEAN_AREAS.map(a => ({ name: a.name, radius: a.outerRadius, size: a.requiredSize }))))
   const footprint = shoreline.map(([x, z]) => ({
     x: position.x + xx * x * scale.x + xz * z * scale.z,
     z: position.z + zx * x * scale.x + zz * z * scale.z

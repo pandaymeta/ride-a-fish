@@ -3,9 +3,9 @@ import { LAGOON_CENTER_X, LAGOON_CENTER_Z } from '../shared/lagoon'
 import { formatSize, OCEAN_AREAS } from '../shared/oceanAreas'
 import { nearOceanBoundary, nearestBoundaryPoint, smoothBoundaryPoint } from '../shared/oceanBoundaryLabels'
 
-interface BoundarySign { entity: Entity; area: number; visible: boolean }
+interface BoundarySign { entity: Entity; area: number; radius: number; visible: boolean }
 
-// Five editor-authored signs. Each client shows only its nearby boundary's label.
+// Two editor-authored signs: the Danger entry and the outer playable limit.
 export class OceanBoundarySigns {
   private signs: BoundarySign[] = []
   private elapsed = .1
@@ -19,8 +19,13 @@ export class OceanBoundarySigns {
       // Read the same size rule as the client and server gates, so the displayed goal stays in sync.
       TextShape.getMutable(requirement).text = '<b>Require ' + formatSize(OCEAN_AREAS[area].requiredSize) + ' Size</b>'
       VisibilityComponent.createOrReplace(entity, { visible: false, propagateToChildren: true })
-      this.signs.push({ entity, area, visible: false })
+      this.signs.push({ entity, area, radius: OCEAN_AREAS[area - 1].outerRadius, visible: false })
     }
+    const limit = engine.getEntityOrNullByName('Ocean Boundary - Danger Zone Limit')
+    if (limit === null) throw new Error('Missing editor-authored Danger Zone limit label.')
+    VisibilityComponent.createOrReplace(limit, { visible: false, propagateToChildren: true })
+    this.signs.push({ entity: limit, area: OCEAN_AREAS.length - 1,
+      radius: OCEAN_AREAS[OCEAN_AREAS.length - 1].outerRadius, visible: false })
   }
 
   update(dt: number, point: { x: number; z: number } | undefined, hidden: boolean): void {
@@ -30,7 +35,7 @@ export class OceanBoundarySigns {
     if (checkVisibility) this.elapsed = 0
     const distance = checkVisibility && point ? Math.hypot(point.x - LAGOON_CENTER_X, point.z - LAGOON_CENTER_Z) : NaN
     for (const sign of this.signs) {
-      const radius = OCEAN_AREAS[sign.area - 1].outerRadius
+      const radius = sign.radius
       const visible = checkVisibility ? !hidden && !!point && nearOceanBoundary(distance, radius, sign.visible) : sign.visible
       if (visible && point) {
         const position = Transform.getMutable(sign.entity).position

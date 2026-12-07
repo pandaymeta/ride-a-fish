@@ -1,10 +1,9 @@
-import { LOBBY_ISLAND, routeAroundLobbyIsland } from '../shared/lobbyIsland'
 import type { FishState } from '../shared/messages'
 import { SHARK_RULES } from '../shared/shark'
 import { distanceSquared, fishInEatingContact } from '../shared/eating'
 import { fishBodyScale } from '../shared/fishGeometry'
-import { insideLagoon } from '../shared/lagoon'
-import { constrainSharkToWater, withinSharkBoundary } from '../shared/sharkWaters'
+import { insideLagoon, LAGOON_CENTER_X, LAGOON_CENTER_Z } from '../shared/lagoon'
+import { constrainSharkToWater, routeWithinSharkWaters, SHARK_WATER_MARGIN, withinSharkBoundary } from '../shared/sharkWaters'
 
 export interface SharkBody extends FishState { tracking: boolean; tutorialProtected: boolean }
 interface Point { x: number; z: number }
@@ -52,6 +51,7 @@ export class SharkBrain {
         else prey = target
       }
       target = threat ?? prey
+      if (this.targetId !== target?.id) this.routeSide = 0
       this.targetId = target?.id
       shark.motion = threat ? 2 : prey ? 1 : 0
       if (target) { this.goal = undefined; this.nextRoam = 0 }
@@ -71,15 +71,15 @@ export class SharkBrain {
       const radius = (0.3 + Math.random() * 0.7) * SHARK_RULES.wanderRadius
       this.goal = { x: shark.x + Math.cos(angle) * radius, z: shark.z + Math.sin(angle) * radius }
       constrainSharkToWater(this.goal)
+      this.routeSide = 0
       this.nextRoam = now + 2 + Math.random() * 3
     }
     if (!this.goal) return
-    const steeringGoal = routeAroundLobbyIsland(shark, this.goal, this.routeSide, SHARK_RULES.edgeMargin)
+    const steeringGoal = routeWithinSharkWaters(shark, this.goal, this.routeSide)
     if (steeringGoal === this.goal) this.routeSide = 0
     else if (!this.routeSide) {
-      const island = LOBBY_ISLAND, rx = island.shoreRadiusX + 6, rz = island.shoreRadiusZ + 6
-      const start = Math.atan2((shark.z - island.z) / rz, (shark.x - island.x) / rx)
-      const waypoint = Math.atan2((steeringGoal.z - island.z) / rz, (steeringGoal.x - island.x) / rx)
+      const start = Math.atan2(shark.z - LAGOON_CENTER_Z, shark.x - LAGOON_CENTER_X)
+      const waypoint = Math.atan2(steeringGoal.z - LAGOON_CENTER_Z, steeringGoal.x - LAGOON_CENTER_X)
       this.routeSide = Math.atan2(Math.sin(waypoint - start), Math.cos(waypoint - start)) >= 0 ? 1 : -1
     }
     const dx = steeringGoal.x - shark.x, dz = steeringGoal.z - shark.z
@@ -96,7 +96,7 @@ export class SharkBrain {
     this.swimSpeed += Math.max(-5 * dt, Math.min(5 * dt, speed - this.swimSpeed))
     const travel = Math.min(distance, this.swimSpeed * dt)
     const next = { x: shark.x + Math.sin(shark.yaw) * travel, z: shark.z + Math.cos(shark.yaw) * travel }
-    if (!insideLagoon(next.x, next.z, SHARK_RULES.edgeMargin) || !withinSharkBoundary(next, SHARK_RULES.edgeMargin)) {
+    if (!insideLagoon(next.x, next.z, SHARK_WATER_MARGIN) || !withinSharkBoundary(next, SHARK_WATER_MARGIN)) {
       constrainSharkToWater(next)
       this.nextThink = 0; this.nextRoam = 0
     }

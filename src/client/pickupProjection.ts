@@ -9,16 +9,27 @@ export interface PickupCanvas {
 }
 export interface ScreenPoint { x: number; y: number }
 
+let cachedCanvas: PickupCanvas | undefined
+let previousWidth = 0, previousHeight = 0, previousLeft = 0, previousTop = 0, previousRight = 0, previousBottom = 0
+let previousMobile = false
+
 export function pickupCanvas(): PickupCanvas {
   const info = UiCanvasInformation.getOrNull(engine.RootEntity)
   const rawWidth = info?.width || 1920
   const rawHeight = info?.height || 1080
-  const scale = Math.min(rawWidth / (isMobile() ? 1600 : 1920), rawHeight / (isMobile() ? 720 : 1080))
+  const mobile = isMobile()
   const inset = info?.screenInsetArea
+  const insetLeft = inset?.left ?? 0, insetTop = inset?.top ?? 0
+  const insetRight = inset?.right ?? 0, insetBottom = inset?.bottom ?? 0
+  if (cachedCanvas && rawWidth === previousWidth && rawHeight === previousHeight && mobile === previousMobile
+    && insetLeft === previousLeft && insetTop === previousTop && insetRight === previousRight && insetBottom === previousBottom) return cachedCanvas
+  previousWidth = rawWidth; previousHeight = rawHeight; previousMobile = mobile
+  previousLeft = insetLeft; previousTop = insetTop; previousRight = insetRight; previousBottom = insetBottom
+  const scale = Math.min(rawWidth / (mobile ? 1600 : 1920), rawHeight / (mobile ? 720 : 1080))
   // The editable HUD aggregator has both renderer and component device insets.
   const left = 2 * (inset?.left ?? 0) / scale
   const top = 2 * (inset?.top ?? 0) / scale
-  return { width: rawWidth / scale, height: rawHeight / scale, aspect: rawWidth / rawHeight,
+  return cachedCanvas = { width: rawWidth / scale, height: rawHeight / scale, aspect: rawWidth / rawHeight,
     scale, left, top, safeWidth: rawWidth / scale - left - 2 * (inset?.right ?? 0) / scale,
     safeHeight: rawHeight / scale - top - 2 * (inset?.bottom ?? 0) / scale }
 }
