@@ -1,6 +1,7 @@
 /** @jsx ReactEcs.createElement */
 import ReactEcs, { ReactEcsRenderer } from '@dcl/sdk/react-ecs'
-import { engine } from '@dcl/sdk/ecs'
+import { playGameSound } from './gameSounds'
+import { EngineInfo, engine } from '@dcl/sdk/ecs'
 import { COLLECTIBLE_SPECIES, SPECIES } from '../shared/config'
 import { RARITY_COLORS } from '../shared/fishRarity'
 import { FishDiscoveryHud, state } from '../ui/FishDiscoveryHud'
@@ -25,6 +26,7 @@ export class FishDiscovery {
   private queue: number[] = []
   private current: number | undefined
   private age = 0
+  private chimePlayed = false
 
   constructor() {
     state.hidden = true
@@ -43,7 +45,7 @@ export class FishDiscovery {
   }
 
   update(dt: number, available: boolean): void {
-    if (!available) {
+    if (!available || EngineInfo.getOrNull(engine.RootEntity)?.sceneHidden) {
       state.hidden = true
       return
     }
@@ -54,6 +56,7 @@ export class FishDiscovery {
       if (ready < 0) return
       this.current = this.queue.splice(ready, 1)[0]
       this.age = 0
+      this.chimePlayed = false
       const fish = SPECIES[this.current]
       state.name = '<b>' + fish.name + '</b>'
       state.image = PORTRAITS[this.current]
@@ -68,6 +71,7 @@ export class FishDiscovery {
       return
     }
     state.hidden = false
+    if (!this.chimePlayed) this.chimePlayed = playGameSound('discovery')
     state.opacity = Math.min(1, this.age / .18, (DURATION - this.age) / .45)
     const t = Math.min(1, this.age / .32), end = t - 1
     const pop = 1 + 2.70158 * end * end * end + 1.70158 * end * end

@@ -1,3 +1,4 @@
+import { playGameSound } from './gameSounds'
 import { AvatarEmoteCommand, AvatarLocomotionSettings, ColliderLayer, EmoteState, engine, Entity,
   getWorldPosition, GltfContainer, InputModifier, MainCamera, Transform } from '@dcl/sdk/ecs'
 import { Vector3 } from '@dcl/sdk/math'
@@ -139,6 +140,7 @@ export class FishForm {
   activate(id: number): void {
     if (this.phase === 'transforming' && this.fishId === id && this.readyToRide) {
       this.phase = 'fish'
+      playGameSound('board')
       console.log('[BOARDING] Riding fish.', id)
     }
   }

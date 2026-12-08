@@ -64,3 +64,6 @@ assets/Images/KOFTE/Fish_05-shield.jpg
 # Editor and agent files, never part of the deployed scene
 cursor.config
 cursorignore
+
+# Original clownfish retained locally; the smooth-surface version is used in-game.
+assets/Models/KOFTE/Fish_05.glb

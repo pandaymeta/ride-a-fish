@@ -1,5 +1,6 @@
+import { playGameSound } from './gameSounds'
 import { formatGameNumber } from '../shared/formatNumber'
-import { engine, Entity, getWorldPosition, getWorldRotation, InputAction, inputSystem, PointerEventType, TextShape, Transform, UiCanvasInformation, VisibilityComponent } from '@dcl/sdk/ecs'
+import { Animator, engine, Entity, Font, GltfContainer, GltfNodeModifiers, getWorldPosition, getWorldRotation, InputAction, inputSystem, PointerEventType, TextShape, Transform, UiCanvasInformation, VisibilityComponent } from '@dcl/sdk/ecs'
 import { Color4, Vector3 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
 import { withinBoardingRange } from '../shared/boarding'
@@ -8,16 +9,23 @@ import { FishState, PlayerProfile, room } from '../shared/messages'
 import { FISH_INTRO_KIND, FISH_INTRO_PAGES, FISH_INTRO_SEEN, needsFishIntroduction, TUTORIAL_RIDE } from '../shared/tutorial'
 import { state } from '../ui/FishIntroductionHud'
 import { DialogueCamera } from './dialogueCamera'
-import { createFishNumber } from './fishNumbers'
+import { createFishNumber, fishNumberColor, fishNumberTextColor } from './fishNumbers'
 import { actions } from './state'
 import type { ArenaView } from './view'
 
-const NUMBER_GREEN = Color4.create(.3, 1, .45, 1)
+const NUMBER_GREEN = fishNumberColor(0, 0)
+const NUMBER_TEXT_COLOR = fishNumberTextColor(NUMBER_GREEN)
+const NUMBER_FRAME_MODEL = 'assets/Models/npc-number-pill-v1.glb'
+// Use the same linear tint as the NPC frame and the native player's plate.
+const linearColor = (value: number): number => value <= .04045 ? value / 12.92 : Math.pow((value + .055) / 1.055, 2.4)
+const NUMBER_FRAME_COLOR = Color4.create(linearColor(NUMBER_GREEN.r), linearColor(NUMBER_GREEN.g), linearColor(NUMBER_GREEN.b), 1)
 
 /** Private to this client: no camera, movement lock, or label is broadcast. */
 export class FishIntroduction {
   private readonly camera = new DialogueCamera()
   private readonly label: Entity
+  private numberFrame?: Entity
+  private numberDigits = 0
   private fishId?: number
   private page = 0
   private clock = 0
@@ -39,8 +47,10 @@ export class FishIntroduction {
     Transform.create(this.label, { scale: Vector3.create(.13, .13, .13) })
     createFishNumber(this.label)
     const text = TextShape.getMutable(this.label)
-    text.text = '<b>1</b>'; text.width = 9; text.textColor = NUMBER_GREEN
-    VisibilityComponent.create(this.label, { visible: false })
+    text.text = '<b>1</b>'; text.width = 9
+    text.font = Font.F_SANS_SERIF; text.fontSize = 6; text.outlineWidth = 0
+    text.textColor = Color4.create(NUMBER_TEXT_COLOR.r, NUMBER_TEXT_COLOR.g, NUMBER_TEXT_COLOR.b, 1)
+    VisibilityComponent.create(this.label, { visible: false, propagateToChildren: true })
     actions.nextFishIntroduction = () => this.next()
     actions.skipFishIntroduction = () => this.finish()
     room.onMessage('guideResult', ({ kind, status }) => {
@@ -124,6 +134,8 @@ export class FishIntroduction {
     if (!this.busy) return
     this.fishId = undefined; state.visible = false
     VisibilityComponent.getMutable(this.label).visible = false
+    if (this.numberFrame !== undefined) engine.removeEntity(this.numberFrame)
+    this.numberFrame = undefined; this.numberDigits = 0
     this.camera.release()
     this.releaseUntil = this.clock + .55
     this.retryAfter = this.clock + 1
@@ -132,11 +144,13 @@ export class FishIntroduction {
   private next(): void {
     if (this.paused || !this.busy || this.clock - this.changedAt < .2) return
     if (this.page + 1 >= FISH_INTRO_PAGES.length) { this.finish(); return }
+    playGameSound('ui')
     this.page++; this.changedAt = this.clock; this.paint()
   }
 
   private finish(): void {
     if (this.paused || !this.busy) return
+    playGameSound('ui')
     this.seen = true; this.pendingAcknowledgement = true; this.nextAcknowledgement = this.clock
     this.cancel()
   }
@@ -161,5 +175,23 @@ export class FishIntroduction {
     transform.scale = Vector3.create(scale, scale, scale)
     const value = '<b>' + formatGameNumber(mine.mass) + '</b>'
     if (TextShape.get(this.label).text !== value) TextShape.getMutable(this.label).text = value
+    if (this.numberFrame === undefined) {
+      this.numberFrame = engine.addEntity()
+      // The label owns the billboard and pulse, so the pill moves with its digits.
+      Transform.create(this.numberFrame, { parent: this.label, position: Vector3.create(0, 0, .035) })
+      GltfContainer.create(this.numberFrame, { src: NUMBER_FRAME_MODEL,
+        visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+      GltfNodeModifiers.create(this.numberFrame, { modifiers: [{ path: '', castShadows: false,
+        material: { material: { $case: 'unlit', unlit: {
+          diffuseColor: NUMBER_FRAME_COLOR, alphaTest: 0, castShadows: false
+        } } }
+      }] })
+    }
+    const digits = Math.max(1, Math.min(12, Array.from(formatGameNumber(mine.mass)).length))
+    if (digits !== this.numberDigits) {
+      this.numberDigits = digits
+      Animator.createOrReplace(this.numberFrame, { states: [{ clip: 'Width' + digits,
+        playing: true, loop: false, speed: 0, weight: 1, shouldReset: true }] })
+    }
   }
 }

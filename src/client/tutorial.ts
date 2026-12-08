@@ -1,3 +1,4 @@
+import { playGameSound } from './gameSounds'
 import { playerDefeatMessage } from '../shared/defeatDialogue'
 import { revivalCost } from '../shared/revival'
 import { formatGameNumber } from '../shared/formatNumber'
@@ -12,7 +13,7 @@ import { Animator, engine, Entity, getWorldPosition, InputAction, inputSystem, P
   Transform } from '@dcl/sdk/ecs'
 import { room, PlayerProfile } from '../shared/messages'
 import { onPlatform } from '../shared/config'
-import { FISH_INTRO_SEEN, GUIDE_DEFEAT_LINES, GUIDE_FINISH, GUIDE_LINES, GUIDE_NAME, GUIDE_RANGE, GUIDE_RETURN_LINE, TUTORIAL_COMPLETE,
+import { FISH_INTRO_SEEN, GUIDE_DEFEAT_LINES, GUIDE_FINISH, GUIDE_LINES, GUIDE_NAME, GUIDE_RANGE, GUIDE_RETURN_LINE, GUIDE_WELCOME, TUTORIAL_COMPLETE,
   TUTORIAL_LESSONS, readTutorial, tutorialDialogue, tutorialFishArrow } from '../shared/tutorial'
 import { state } from '../ui/TutorialHud'
 import { state as respawnState } from '../ui/ReanRespawnHud'
@@ -49,6 +50,8 @@ export class TutorialClient {
   private nextAckAt = 0
   private animationUntil = 0
   private paintedSteps = -1
+  private heardTutorialSteps?: number
+  private recoverySoundUntil = 0
   private indexHintPending = false
   get highlightIndex(): boolean { return this.indexHintPending }
   get busy(): boolean { return state.dialogueVisible || this.fishIntroduction.blocking }
@@ -68,7 +71,7 @@ export class TutorialClient {
     if (this.guide === null) console.log('[TUTORIAL] Guide model missing in the editor.')
     this.guidance = new TutorialGuidance(this.guide)
     actions.acknowledgeGuide = () => this.acknowledge()
-    actions.skipGuide = () => this.skipFinalGuide()
+    actions.skipGuide = () => this.skipGuide()
     actions.chooseRevival = revive => this.chooseRevival(revive)
     room.onMessage('revivalResult', data => this.revivalResult(data))
     room.onMessage('guideResult', ({ kind, status }) => {
@@ -78,6 +81,11 @@ export class TutorialClient {
 
   apply(profile: PlayerProfile): void {
     // Currency messages can overtake profiles. Never put an older balance back into the quote UI.
+    const steps = profile.tutorialSteps & TUTORIAL_COMPLETE
+    if (this.heardTutorialSteps !== undefined && (steps & ~this.heardTutorialSteps) !== 0) {
+      playGameSound(steps === TUTORIAL_COMPLETE ? 'tutorialComplete' : 'quest')
+    }
+    this.heardTutorialSteps = (this.heardTutorialSteps ?? 0) | steps
     const current = this.profile
     this.profile = current && (profile.cashRevision ?? 0) < (current.cashRevision ?? 0)
       ? { ...profile, cash: current.cash, cashRevision: current.cashRevision } : profile
@@ -101,7 +109,7 @@ export class TutorialClient {
 
   resetRevival(): void {
     this.revivalOffer = undefined; this.revivalRequest = undefined
-    this.resolvedDefeats.clear(); this.revivalHint = ''
+    this.resolvedDefeats.clear(); this.revivalHint = ''; this.recoverySoundUntil = 0
     if (this.speechKind === 'shark' || this.speechKind === 'player') this.closeSpeech()
   }
 
@@ -109,6 +117,7 @@ export class TutorialClient {
     const offer = this.revivalOffer
     if (this.obscured || !offer || !respawnState.visible || this.revivalRequest || !this.connected || !room.isReady()) return
     if (revive && (this.profile?.cash ?? 0) < revivalCost(offer.mass)) return
+    playGameSound('ui')
     this.revivalHint = ''
     this.revivalRequest = { id: offer.id, choice: revive ? 1 : 0, retryAt: this.clock }
     this.sendRevival(); this.paintSpeech()
@@ -139,8 +148,14 @@ export class TutorialClient {
     this.resolvedDefeats.add(id)
     if (this.resolvedDefeats.size > 32) this.resolvedDefeats.delete(this.resolvedDefeats.values().next().value!)
     if (this.revivalOffer?.id !== id) return
+    this.recoverySoundUntil = this.clock + 15
     this.revivalOffer = undefined; this.revivalRequest = undefined
     if (this.speechKind === 'shark' || this.speechKind === 'player') this.closeSpeech()
+  }
+
+  updateRecoverySound(fishReady: boolean): void {
+    if (!fishReady || this.obscured || this.recoverySoundUntil <= this.clock) return
+    if (playGameSound('revive')) this.recoverySoundUntil = 0
   }
 
   cancel(): void {
@@ -191,7 +206,7 @@ export class TutorialClient {
       if (respawnState.visible) {
         if (inputSystem.isTriggered(InputAction.IA_SECONDARY, PointerEventType.PET_DOWN)) this.chooseRevival(true)
         else if (inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN)) this.chooseRevival(false)
-      } else if (state.skipVisible && inputSystem.isTriggered(InputAction.IA_SECONDARY, PointerEventType.PET_DOWN)) this.skipFinalGuide()
+      } else if (state.skipVisible && inputSystem.isTriggered(InputAction.IA_SECONDARY, PointerEventType.PET_DOWN)) this.skipGuide()
       else if (inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN)) this.acknowledge()
     }
     // E uses exactly the same eligible range as the visible Talk prompt.
@@ -209,7 +224,7 @@ export class TutorialClient {
     this.fishIntroduction.update(this.displayProfile, mine, Transform.getOrNull(engine.PlayerEntity)?.position,
       this.available && this.connected && !this.obscured && !state.dialogueVisible && !riding)
     this.guidance.update(dt, this.displayProfile, snapshot, mine, position, riding,
-      this.obscured || this.busy, available)
+      this.obscured || this.busy, available, this.dialogueCamera.facingPosition)
   }
 
   private get displayProfile(): PlayerProfile | undefined {
@@ -242,6 +257,7 @@ export class TutorialClient {
       || this.clock - this.openedAt < .25) return
     // Revival uses the labelled F/E choices instead of the single-button acknowledgement.
     if (this.speechKind === 'shark' || this.speechKind === 'player') return
+    playGameSound('ui')
     if (typeof this.speechKind === 'number') {
       const pages = GUIDE_LINES[this.speechKind].pages
       if (this.speechPage + 1 < pages.length) {
@@ -258,9 +274,10 @@ export class TutorialClient {
     this.nextAckAt = this.clock
   }
 
-  private skipFinalGuide(): void {
-    if (this.obscured || !state.dialogueVisible || this.speechKind !== GUIDE_FINISH || this.clock - this.openedAt < .25) return
-    this.completeGuide(GUIDE_FINISH)
+  private skipGuide(): void {
+    if (this.obscured || !state.dialogueVisible || (this.speechKind !== GUIDE_WELCOME && this.speechKind !== GUIDE_FINISH) || this.clock - this.openedAt < .25) return
+    playGameSound('ui')
+    this.completeGuide(this.speechKind)
     this.closeSpeech()
   }
 
@@ -290,12 +307,13 @@ export class TutorialClient {
     const speech = this.speechKind === 'player' ? playerDefeatMessage(this.revivalOffer?.eaterName) : page.text
     state.speech = '<b>' + speech + '</b>'
     state.button = '<b>[E] ' + page.button + '</b>'
-    state.skipVisible = this.speechKind === GUIDE_FINISH
+    state.skipVisible = this.speechKind === GUIDE_WELCOME || this.speechKind === GUIDE_FINISH
     const offer = this.revivalOffer
     const choice = !!offer && (this.speechKind === 'shark' || this.speechKind === 'player')
     state.choiceVisible = choice; respawnState.visible = choice
     if (choice && offer) {
       respawnState.speech = state.speech
+      respawnState.speechTop = this.speechKind === 'shark' ? '10%' : '5%'
       const cost = revivalCost(offer.mass)
       respawnState.reviveLabel = '<b>[F] Revive last fish size</b>'
       respawnState.unavailableLabel = '<s>' + respawnState.reviveLabel + '</s>'

@@ -1,3 +1,4 @@
+import { playGameSound } from './gameSounds'
 import { formatGameNumber } from '../shared/formatNumber'
 import { engine } from '@dcl/sdk/ecs'
 import type { PlayerProfile } from '../shared/messages'
@@ -8,6 +9,7 @@ import { actions } from './state'
 import { pickupCanvas } from './pickupProjection'
 import { INDEX_SILHOUETTES } from './startupTextures'
 import { IndexMenuControls } from './indexMenuControls'
+import { IndexDiscoveries } from './indexDiscoveries'
 
 const LAYOUT = {
   "width": 1672,
@@ -37,10 +39,11 @@ const LAYOUT = {
   "discoveryW": 450,
   "discoveryH": 46,
   "discoveryFont": 34,
-  "closeX": 1504,
+  "closeX": 1560,
   "closeY": 76,
-  "closeSize": 60,
-  "closeFont": 40,
+  "closeWidth": 116,
+  "closeHeight": 90,
+  "closeFont": 44,
   "statIconX": 211,
   "statIconSize": 60,
   "statTextX": 298,
@@ -78,6 +81,7 @@ const LAYOUT = {
   "row4": 734,
   "rowH4": 114,
   "rowImageTop4": 0,
+  "newBadgeFont": 20,
   "tileRadius": 16
 }
 const ENTRIES = [
@@ -103,6 +107,20 @@ const silhouettes = Array.from({ length: 25 }, (_, slot) => {
 let counts: number[] = [], largest: number[] = []
 let collectionDirty = true, detailsDirty = true, outlined = -1, lastFound = -1
 const menuControls = new IndexMenuControls()
+const discoveries = new IndexDiscoveries(ENTRIES.map(entry => entry.species))
+
+function updateDiscoveryBadge(): void {
+  const count = discoveries.unreadCount
+  hud.indexNewCount = String(count)
+  hud.indexNewDisplay = count > 0 ? 'flex' : 'none'
+}
+
+function syncDiscoveryVisibility(): void {
+  if (!discoveries.setOpen(hud.indexDisplay === 'flex')) return
+  playGameSound('book')
+  collectionDirty = true
+  updateDiscoveryBadge()
+}
 
 function sprite(slot: number): { src: string; uvs: number[] } {
   const entry = ENTRIES[slot]
@@ -117,23 +135,30 @@ function resize(): void {
   const scale = Math.min(.8, (canvas.safeWidth - 100) / 1672, (canvas.safeHeight - 72) / 941)
   const values: Record<string, number> = {}
   for (const [key, value] of Object.entries(LAYOUT)) values[key] = value * scale
+  // Keep the close tab easy to tap when the book shrinks on a narrow screen.
+  values.closeWidth = Math.max(48, values.closeWidth)
+  values.closeHeight = Math.max(48, values.closeHeight)
+  values.closeFont = Math.max(24, values.closeFont)
   Object.assign(book, values)
 }
 
 export function setupIndex(): void {
   actions.selectIndexFish = slot => {
     if (!Number.isInteger(slot) || slot < 0 || slot >= 25 || slot === selected) return
+    if (hud.indexDisplay === 'flex') playGameSound('book')
     selected = slot; detailsDirty = true; refresh()
   }
-  actions.closeIndex = () => { hud.indexDisplay = 'none' }
+  actions.closeIndex = () => { hud.indexDisplay = 'none'; syncDiscoveryVisibility() }
   if (!started) {
     started = true
     let clock = 0, wasOpen = false
     engine.addSystem(dt => {
       const open = hud.indexDisplay === 'flex'
+      syncDiscoveryVisibility()
       menuControls.update(open)
       if (open) {
-        if (!wasOpen) { refresh(); resize() }
+        if (!wasOpen || collectionDirty || detailsDirty) refresh()
+        if (!wasOpen) resize()
         clock += dt
         if (clock >= .25) { clock = 0; resize() }
       }
@@ -143,6 +168,11 @@ export function setupIndex(): void {
 }
 
 export function updateIndexProfile(next: PlayerProfile): void {
+  syncDiscoveryVisibility()
+  if (discoveries.applyCounts(next.counts)) {
+    collectionDirty = true
+    updateDiscoveryBadge()
+  }
   const changedCounts = next.counts.length !== counts.length || next.counts.some((value, i) => value !== counts[i])
   const changedLargest = next.largest.length !== largest.length || next.largest.some((value, i) => value !== largest[i])
   profile = next
@@ -161,6 +191,7 @@ export function updateIndexProfile(next: PlayerProfile): void {
 }
 
 function refresh(): void {
+  syncDiscoveryVisibility()
   // Profiles still update while closed, but the book does no hidden formatting work.
   if (hud.indexDisplay !== 'flex' || (!collectionDirty && !detailsDirty)) return
   if (selected < 0) {
@@ -172,7 +203,8 @@ function refresh(): void {
     for (let i = 0; i < 25; i++) {
       const tile = sprite(i)
       Object.assign(book, { ['tile' + i + 'Image']: tile.src, ['tile' + i + 'Uvs']: tile.uvs,
-        ['tile' + i + 'Outline']: i === selected ? OUTLINE : NO_OUTLINE })
+        ['tile' + i + 'Outline']: i === selected ? OUTLINE : NO_OUTLINE,
+        ['tile' + i + 'NewDisplay']: ENTRIES[i] && discoveries.isNew(ENTRIES[i].species) ? 'flex' : 'none' })
     }
   }
   if (outlined !== selected) {

@@ -22,6 +22,7 @@ export interface State {
   phase: string; mass: string; collection: string; save: string; notice: string; result: string
   best: string; lime: string; puffer: string; tuna: string; grouper: string; shark: string
   indexProgress: string; indexFooter: string; indexBest: string
+  indexNewCount: string; indexNewDisplay: 'none' | 'flex'
   skinChoice: string; clownfishChoice: string; amberChoice: string
   boardingMessage: string; boardingDisplay: 'none' | 'flex'; indexDisplay: 'flex' | 'none'; skinDisplay: 'flex' | 'none'
 }
@@ -48,6 +49,7 @@ export const state: State = {
   grouper: '???  ·  Reach size 37 to collect the Potato Grouper.',
   shark: '???  ·  Outgrow the roaming shark (starts at 1.00 M).',
   indexProgress: '0/4', indexFooter: '0 / 4 COLLECTED', indexBest: 'PERSONAL BEST 0',
+  indexNewCount: '0', indexNewDisplay: 'none',
   skinChoice: 'Selected: Clownfish', clownfishChoice: 'Clownfish  SELECTED', amberChoice: 'Amber Darter',
   boardingMessage: '', boardingDisplay: 'none', indexDisplay: 'none', skinDisplay: 'none'
 }
@@ -74,6 +76,14 @@ export function RideHud() {
       {textureReady(INDEX_ICON)
         ? <UiEntity uiTransform={{ width: state.indexIconSize, height: state.indexIconSize }} uiBackground={{ texture: { src: INDEX_ICON }, textureMode: 'stretch' }} />
         : <ArcadeText value="Fish Index" width={116} height={48} fontSize={20} />}
+      <UiEntity uiTransform={{ width: 36, height: 36, positionType: 'absolute', position: { left: -6, bottom: 2 },
+        borderRadius: 18, display: state.indexNewDisplay, pointerFilter: 'none' }}
+        uiBackground={{ color: { r: 1, g: .025, b: .055, a: 1 } }}>
+        <UiEntity uiTransform={{ width: 36, height: 36, positionType: 'absolute', position: { left: .75, top: -1.5 }, pointerFilter: 'none' }}>
+          <ArcadeText value={state.indexNewCount} width={36} height={36} fontSize={26}
+            color={{ r: 1, g: 1, b: 1, a: 1 }} outlineColor={{ r: .3, g: .13, b: .035, a: 1 }} />
+        </UiEntity>
+      </UiEntity>
     </UiEntity>
   </UiEntity>
 }

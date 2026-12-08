@@ -30,3 +30,9 @@ dist/
 /design/references.md
 /design/decisions.md
 /design/gdd-progression-appendix.md
+
+# Creator Hub local connection credentials
+.mcp.json
+
+# Local SDK diagnostics
+.dcl-sdk-reports/

@@ -3,14 +3,15 @@ import { clamp, SPEED } from '../shared/config'
 import { BOOST_MAX_MULTIPLIER } from '../shared/powerups'
 import { islandRadius } from '../shared/islandProfile'
 import { LOBBY_ISLAND } from '../shared/lobbyIsland'
+import { LAGOON_CENTER_X, LAGOON_CENTER_Z } from '../shared/lagoon'
+import { DANGER_ZONE, oceanZoneAt } from '../shared/oceanZones'
 
 const SURF = 'assets/Audio/cozy-island/island-surf.ogg'
 const WAKE = 'assets/Audio/cozy-island/swim-wake.ogg'
 const JUMP = 'assets/Audio/cozy-island/jump-splash.ogg'
 const LAND = 'assets/Audio/cozy-island/landing-splash.ogg'
 const MUSIC = 'assets/Audio/cozy-island/island-music.ogg'
-const MUSIC_LENGTH = 173
-const MUSIC_PAUSE = 38
+const DANGER_MUSIC = 'assets/Audio/danger-zone/reef-rivalry.mp3'
 
 type Point = { x: number; z: number }
 
@@ -33,9 +34,9 @@ export class IslandAudio {
   private readonly wake = source(WAKE, 0, true)
   private readonly jump = source(JUMP, 0.69)
   private readonly land = source(LAND, 0.90)
-  private readonly music = source(MUSIC, 0)
+  private readonly music = source(MUSIC, 0, true)
   private mixTime = 0
-  private musicTime = -4
+  private dangerMusic = false
   private hadFish = false
   private lastX = 0
   private lastZ = 0
@@ -43,7 +44,7 @@ export class IslandAudio {
   constructor() {
     const loader = engine.addEntity()
     Transform.create(loader)
-    AssetLoad.create(loader, { assets: [SURF, WAKE, JUMP, LAND, MUSIC] })
+    AssetLoad.create(loader, { assets: [SURF, WAKE, JUMP, LAND, MUSIC, DANGER_MUSIC] })
   }
 
   splash(landing: boolean): void {
@@ -55,7 +56,6 @@ export class IslandAudio {
     if (EngineInfo.getOrNull(engine.RootEntity)?.sceneHidden) {
       this.hadFish = false
       this.mixTime = 0
-      if (this.musicTime >= 0) this.musicTime = -4
       for (const entity of [this.surf, this.wake, this.jump, this.land, this.music]) {
         if (AudioSource.get(entity).playing) AudioSource.stopSound(entity)
       }
@@ -72,10 +72,8 @@ export class IslandAudio {
       this.lastX = fish.x; this.lastZ = fish.z; this.hadFish = true
     }
 
-    this.musicTime += elapsed
-    if (this.musicTime >= MUSIC_LENGTH) this.musicTime = -MUSIC_PAUSE
-    const musicPlaying = this.musicTime >= 0
     const musicLevel = talking ? 0.09 : fish ? 0.17 : 0.23
+    const musicPlaying = this.updateMusic(elapsed, fish ?? player, musicLevel)
     const shoreProximity = Math.max(0, 1 - Math.max(0, shoreDistance(fish ?? player)) / 48)
     const surfLevel = 0.14 + 0.34 * shoreProximity
     const swim = clamp((speed - 0.28) / (SPEED - 0.28), 0, 1)
@@ -84,8 +82,26 @@ export class IslandAudio {
     this.mix(this.surf, SURF, surfLevel * (musicPlaying ? 0.85 : 1), elapsed)
     this.mix(this.wake, WAKE, wakeLevel, elapsed)
 
-    if (musicPlaying) this.mix(this.music, MUSIC, musicLevel, elapsed)
-    else if (AudioSource.get(this.music).playing) AudioSource.stopSound(this.music)
+  }
+
+  private updateMusic(elapsed: number, point: Point, level: number): boolean {
+    const danger = oceanZoneAt(point, LAGOON_CENTER_X, LAGOON_CENTER_Z) === DANGER_ZONE
+    if (danger !== this.dangerMusic) {
+      // Fade the current track before swapping the one shared music source.
+      if (AudioSource.get(this.music).playing) {
+        this.mix(this.music, this.dangerMusic ? DANGER_MUSIC : MUSIC, 0, elapsed)
+        if (AudioSource.get(this.music).playing) return true
+      }
+      this.dangerMusic = danger
+      AudioSource.createOrReplace(this.music, {
+        audioClipUrl: danger ? DANGER_MUSIC : MUSIC,
+        global: true, loop: true, playing: false, volume: 0
+      })
+    }
+
+    // Let the audio engine repeat the clip continuously in either zone.
+    this.mix(this.music, this.dangerMusic ? DANGER_MUSIC : MUSIC, level, elapsed)
+    return true
   }
 
   private mix(entity: Entity, clip: string, level: number, dt: number): void {

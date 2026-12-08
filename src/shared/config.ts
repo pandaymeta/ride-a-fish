@@ -7,7 +7,7 @@ import { formatGameNumber } from './formatNumber'
 import { AREA_FOOD_COUNTS } from './areaBalance'
 
 export const WORLD_NAME = 'entenium.dcl.eth'
-export const SPEED = 6.5 // Original 5 m/s, increased by 30%; boost scales from this speed.
+export const SPEED = 7.5 // Original 5 m/s, increased by 50%; boost scales from this speed.
 export const ENTRY_SHIELD = 10
 export const FOOD_COUNT = AREA_FOOD_COUNTS.reduce((sum, count) => sum + count, 0)
 // Visible waterline; bodies sit a quarter of their height below this surface.

@@ -53,11 +53,11 @@ export class TutorialGuidance {
 
   update(dt: number, profile: PlayerProfile | undefined, snapshot: ArenaSnapshot, mine: FishState | undefined,
     position: Vector3 | undefined, riding: boolean, hidden: boolean,
-    available: (kind: TutorialTarget['kind'], id: number) => boolean): TutorialTarget | undefined {
+    available: (kind: TutorialTarget['kind'], id: number) => boolean, dialogueCamera?: Vector3): TutorialTarget | undefined {
     this.timer += dt; this.markerTimer += dt
     const g = this.guide === null ? undefined : getWorldPosition(engine, this.guide)
     const p = Transform.getOrNull(engine.PlayerEntity)?.position
-    this.facing.update(dt, p)
+    this.facing.update(dt, dialogueCamera ?? p)
     if (g && this.markerTimer >= .1) {
       Transform.getMutable(this.arrow).position = Vector3.create(g.x, g.y + 1.35, g.z)
       this.markerTimer = 0

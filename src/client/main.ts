@@ -1,3 +1,4 @@
+import { playGameSound } from './gameSounds'
 import { formatGameNumber } from '../shared/formatNumber'
 import { connectionMessage, progressMessage } from './connection'
 import { MovementHints } from './movementHints'
@@ -30,6 +31,7 @@ import { OceanZoneClient } from './oceanZoneClient'
 import { setupIndexOverlay } from './indexOverlay'
 import { setupTutorialOverlay } from './tutorialOverlay'
 import { setupVisibleCursor } from './visibleCursor'
+import { setupMobileControls } from './mobileControls'
 
 const SNAPSHOT_TIMEOUT_MS = 3500
 const BOARD_RETRY_MS = 750
@@ -47,6 +49,7 @@ const BOARD_REPLY_MESSAGES: Record<string, string> = {
 }
 
 export function startClient(_localPreview = false): void {
+  setupMobileControls()
   setupVisibleCursor()
   setupIndex()
   setupUi()
@@ -143,7 +146,7 @@ export function startClient(_localPreview = false): void {
     dockPending = true
     state.indexDisplay = 'none'
     void form.disembark(data.fishId, { x: data.x, y: data.y, z: data.z }).then(ok => {
-      if (ok) { dockedFish = data.fishId; void room.send('docked', { fishId: data.fishId }) }
+      if (ok) { dockedFish = data.fishId; playGameSound('dock'); void room.send('docked', { fishId: data.fishId }) }
       else dockPending = false
     })
   })
@@ -328,6 +331,8 @@ export function startClient(_localPreview = false): void {
       view.localMountRoot, view.localSeatHeight)
     const fishPosition = view.localFishPosition
     const airborne = view.localFishAirborne
+    tutorial.updateRecoverySound(form.phase === 'lobby' && !!mine && mine.boardState === 0
+      && view.fish.has(mine.id) && !dockPending)
     const activeRider = riding && alive && !dockPending && view.localRiderSeated
     oceanZone.update(dt, mine, fishPosition, activeRider && canInteract && !tutorial.busy && state.indexDisplay !== 'flex')
     boundarySigns.update(dt, riding && alive && fishPosition ? fishPosition : playerPosition,

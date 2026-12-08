@@ -4,7 +4,7 @@ import ReactEcs, { ReactEcsRenderer, UiEntity } from '@dcl/sdk/react-ecs'
 import { AssetLoad, engine, Transform } from '@dcl/sdk/ecs'
 import { Vector3 } from '@dcl/sdk/math'
 import { PickupNotice } from '../shared/messages'
-import { SEA_Y } from '../shared/config'
+import { COLLECTIBLE_SPECIES, SEA_Y } from '../shared/config'
 import type { LocalPickup } from './pickupPrediction'
 import { PickupSounds } from './pickupSounds'
 import { state } from '../ui/RideHud'
@@ -99,7 +99,8 @@ export class PickupEffects {
   }
 
   private play(event: LocalPickup): void {
-    const discovery = event.kind === 1 && !this.confirmedSpecies.has(event.species) && !this.predictedSpecies.has(event.species)
+    const discovery = event.kind === 1 && COLLECTIBLE_SPECIES.some(fish => fish.index === event.species)
+      && !this.confirmedSpecies.has(event.species) && !this.predictedSpecies.has(event.species)
     if (event.kind === 1) this.predictedSpecies.add(event.species)
     this.sounds.play(event.kind, discovery)
     const count = event.kind === 0 ? 1

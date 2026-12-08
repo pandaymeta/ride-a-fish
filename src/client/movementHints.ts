@@ -4,6 +4,9 @@ import { getPlatform, isMobile } from '@dcl/sdk/platform'
 import { state } from '../ui/TutorialControls'
 import { pickupCanvas, projectPickup } from './pickupProjection'
 
+const TOUCH_PRIMARY = [InputAction.IA_PRIMARY]
+const NO_TOUCH_ACTIONS: InputAction[] = []
+
 export class MovementHints {
   private spawnPending = true
   private swimPending = true
@@ -43,7 +46,9 @@ export class MovementHints {
     state.jumpVisible = eligible && keyboard && riding && !this.swimPending && this.jumpPending
     state.moveLabel = riding ? 'Swim' : 'Move'
     state.interactLabel = interaction
-    // Talk/Ride/Dock are visual E-key hints and never accept touch or click.
+    // Mobile prompts feed the same E action as the native button and keyboard.
+    state.interactTouchActions = NO_TOUCH_ACTIONS
+    state.interactPointerFilter = 'none'
     state.interactVisible = !blocked && !!interaction
     const mobile = isMobile(), ridePrompt = interaction === 'Ride'
     state.interactWidth = ridePrompt ? (mobile ? 184 : 168) : mobile ? 144 : 112
@@ -77,6 +82,10 @@ export class MovementHints {
         target.x - canvas.left - state.interactWidth / 2)))
       state.interactTop = Math.round(Math.max(16, Math.min(canvas.safeHeight - state.interactHeight - 16,
         target.y - canvas.top - state.interactHeight / 2)))
+      if (mobile && state.interactVisible) {
+        state.interactTouchActions = TOUCH_PRIMARY
+        state.interactPointerFilter = 'block'
+      }
     }
   }
 }

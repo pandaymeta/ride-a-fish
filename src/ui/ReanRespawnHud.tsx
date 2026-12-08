@@ -7,11 +7,12 @@ import { GUIDE_BUTTON, GUIDE_FRAME, GUIDE_NAMEPLATE } from '../client/startupTex
 export interface State {
   visible: boolean; speech: string; reviveLabel: string; unavailableLabel: string; reviveCost: string; respawnLabel: string; hint: string
   canRevive: boolean; canRespawn: boolean
+  speechTop: '5%' | '10%'
   hintColor: { r: number; g: number; b: number; a: number }
   frame: string; nameplate: string; button: string
 }
 export const state: State = {
-  visible: false, speech: '', reviveLabel: '', unavailableLabel: '', reviveCost: '', hint: '', canRevive: false, canRespawn: false,
+  visible: false, speech: '', speechTop: '5%', reviveLabel: '', unavailableLabel: '', reviveCost: '', hint: '', canRevive: false, canRespawn: false,
   respawnLabel: '<b>[E] Respawn fish back\nto size 1</b>',
   frame: GUIDE_FRAME, nameplate: GUIDE_NAMEPLATE, button: GUIDE_BUTTON, hintColor: { r: .46, g: .30, b: .19, a: 1 }
 }
@@ -60,7 +61,7 @@ export function ReanRespawnHud() {
           uiTransform={{ width: '100%', height: '100%', pointerFilter: 'none' }} />
       </UiEntity>
       <Label value={state.speech} font="serif" fontSize={23} color={{ r: .46, g: .30, b: .19, a: 1 }} textAlign="middle-center" textWrap="wrap"
-        uiTransform={{ width: '84%', height: '45%', positionType: 'absolute', position: { top: '5%' }, alignSelf: 'center', pointerFilter: 'none' }} />
+        uiTransform={{ width: '84%', height: '45%', positionType: 'absolute', position: { top: state.speechTop }, alignSelf: 'center', pointerFilter: 'none' }} />
       <Label value={state.hint} font="serif" fontSize={13} color={state.hintColor} textAlign="middle-center" textWrap="nowrap"
         uiTransform={{ width: '84%', height: 14, positionType: 'absolute', position: { bottom: 5 }, alignSelf: 'center', pointerFilter: 'none' }} />
       <UiEntity {...paid} onMouseDown={() => revive()}>

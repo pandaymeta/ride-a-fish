@@ -48,12 +48,18 @@ export function FishDiscoveryHud() {
           <UiEntity uiTransform={{ width: 440, height: 440, positionType: 'absolute',
             position: { left: -20, top: -64 }, opacity: 1, pointerFilter: 'none' }}
             uiBackground={{ texture: { src: state.rays }, textureMode: 'stretch', uvs: state.rayUvs, color: { r: 1, g: .83, b: .16, a: 1 } }} />
+          <UiEntity uiTransform={{ width: 440, height: 440, positionType: 'absolute',
+            position: { left: -20, top: -64 }, opacity: 1, pointerFilter: 'none' }}
+            uiBackground={{ texture: { src: state.rays }, textureMode: 'stretch', uvs: state.rayUvs, color: { r: 1, g: .83, b: .16, a: 1 } }} />
+          <UiEntity uiTransform={{ width: 440, height: 440, positionType: 'absolute',
+            position: { left: -20, top: -64 }, opacity: 1, pointerFilter: 'none' }}
+            uiBackground={{ texture: { src: state.rays }, textureMode: 'stretch', uvs: state.rayUvs, color: { r: 1, g: .83, b: .16, a: 1 } }} />
           <UiEntity uiTransform={{ width: state.iconSize, height: state.iconSize, positionType: 'absolute',
             position: { left: state.iconLeft, top: state.iconTop }, pointerFilter: 'none' }}
             uiBackground={{ texture: { src: state.image, wrapMode: 'clamp' }, textureMode: 'stretch', uvs: state.iconUvs }} />
         </UiEntity>
       </UiEntity>
-      <UiEntity uiTransform={{ width: state.nameWidth, height: 90, margin: { left: 16 },
+      <UiEntity uiTransform={{ width: state.nameWidth, height: 84, margin: { left: 16 },
         flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerFilter: 'none' }}>
         <UiEntity uiTransform={{ width: 196, height: 32, borderRadius: 16,
           alignItems: 'center', justifyContent: 'center', pointerFilter: 'none' }}
@@ -62,7 +68,7 @@ export function FishDiscoveryHud() {
             textAlign="middle-center" textWrap="nowrap"
             uiTransform={{ width: '100%', height: 32, padding: { left: 10, right: 10 }, pointerFilter: 'none' }} />
         </UiEntity>
-        <UiEntity uiTransform={{ width: '100%', height: 50, margin: { top: 8 }, borderRadius: 25,
+        <UiEntity uiTransform={{ width: '100%', height: 50, margin: { top: 2 }, borderRadius: 25,
           alignItems: 'center', justifyContent: 'center', pointerFilter: 'none' }}
           uiBackground={{ color: { r: .01, g: .018, b: .025, a: .96 } }}>
           <Label value={`<uppercase>${state.name}</uppercase>`} font="sans-serif" fontSize={30} color={state.rarityColor}
