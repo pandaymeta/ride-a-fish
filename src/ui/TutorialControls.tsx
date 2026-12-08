@@ -2,16 +2,19 @@
 import ReactEcs, { Label, UiEntity } from '@dcl/sdk/react-ecs'
 import { useInteraction } from './interaction'
 import { TutorialKeycap } from './TutorialKeycap'
+import { InputAction } from '@dcl/sdk/ecs'
 
 export interface State {
   moveVisible: boolean; jumpVisible: boolean; interactVisible: boolean
   moveLabel: string; interactLabel: string
+  interactTouchActions: InputAction[]; interactPointerFilter: 'none' | 'block'
   interactWidth: number; interactHeight: number
   interactKeySize: number; interactKeyFontSize: number; interactFontSize: number; interactLabelWidth: number
   moveLeft: number; moveTop: number; jumpLeft: number; jumpTop: number; interactLeft: number; interactTop: number
 }
 export const state: State = {
   moveVisible: false, jumpVisible: false, interactVisible: false, moveLabel: 'Move', interactLabel: '',
+  interactTouchActions: [], interactPointerFilter: 'none',
   moveLeft: 0, moveTop: 0, jumpLeft: 0, jumpTop: 0, interactLeft: 0, interactTop: 0,
   interactWidth: 112, interactHeight: 36,
   interactKeySize: 24, interactKeyFontSize: 14, interactFontSize: 16, interactLabelWidth: 64
@@ -29,11 +32,12 @@ export function TutorialControls() {
       flexDirection: 'row', alignItems: 'center', pointerFilter: 'none' }, uiBackground: { color: { r: 0, g: .018, b: .025, a: .86 } } },
     active: { uiTransform: { display: 'none' } }
   }, state.jumpVisible !== true)
-  // E-only action hint: no pointer events or touch target.
+  // The mobile target emits E; existing boarding/talk/dock eligibility remains authoritative.
   const interact = {
     uiTransform: { width: state.interactWidth, height: state.interactHeight, positionType: 'absolute' as const,
       position: { left: state.interactLeft, top: state.interactTop }, display: state.interactVisible ? 'flex' as const : 'none' as const,
-      padding: 6, borderRadius: 10, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, pointerFilter: 'none' as const },
+      padding: 6, borderRadius: 10, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, pointerFilter: state.interactPointerFilter },
+    uiInputBinding: { actions: state.interactTouchActions },
     uiBackground: { color: { r: 0, g: .018, b: .025, a: .86 } }
   }
   return <UiEntity uiTransform={{ width: '100%', height: '100%', positionType: 'absolute', position: { left: 0, top: 0 }, pointerFilter: 'none' }}>

@@ -1,3 +1,4 @@
+import { playGameSound } from './gameSounds'
 import { AssetLoad, EngineInfo, engine, Entity, GltfContainer,
   Transform, VisibilityComponent } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
@@ -30,6 +31,9 @@ export class PowerupClient {
   private snapshotAge = 0
   private lastTick = 0
   private popupUntil = 0
+  private audioFishId?: number
+  private audioShield = 0
+  private audioBoost = 0
 
   constructor() {
     const loader = engine.addEntity()
@@ -46,6 +50,7 @@ export class PowerupClient {
     this.confirmed.clear()
     this.seen.clear()
     this.popupUntil = 0
+    this.audioFishId = undefined; this.audioShield = 0; this.audioBoost = 0
     hud.popup = ''; hud.popupOpacity = 0; hud.popupDisplay = 'none'
     hud.shieldFillWidth = 0; hud.speedFillWidth = 0
     hud.shieldDisplay = 'none'; hud.speedDisplay = 'none'
@@ -105,6 +110,14 @@ export class PowerupClient {
     this.clock += dt; this.snapshotAge += dt
     const active = riding && alive && !!mine && !EngineInfo.getOrNull(engine.RootEntity)?.sceneHidden
     const boost = Math.max(0, (mine?.boost ?? 0) - this.snapshotAge)
+    const realShield = Math.max(0, (mine?.powerShield ?? 0) - this.snapshotAge)
+    if (active && mine && mine.id === this.audioFishId) {
+      // Abrupt resets, docking, death, and saved-state hydration are not expirations.
+      if (this.audioShield > 0 && realShield === 0 && this.audioShield <= dt + .15) playGameSound('shieldExpired')
+      if (this.audioBoost > 0 && boost === 0 && this.audioBoost <= dt + .15) playGameSound('boostExpired')
+    }
+    this.audioFishId = active ? mine?.id : undefined
+    this.audioShield = active ? realShield : 0; this.audioBoost = active ? boost : 0
     const boosted = active && boost > 0
     this.controls.speedMultiplier = boosted ? BOOST_MAX_MULTIPLIER : 1
     this.controls.boosting = boosted

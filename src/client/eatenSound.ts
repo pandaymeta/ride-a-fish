@@ -1,6 +1,8 @@
 import { AssetLoad, AudioSource, EngineInfo, engine, Transform } from '@dcl/sdk/ecs'
 
-const BITE = 'assets/Audio/fish-bite.ogg'
+import { GAME_SFX } from './gameSounds'
+
+const DEFEAT = GAME_SFX.defeat.clip
 
 // One local voice survives removal of the fish and its teleport back to the lobby.
 export class EatenSound {
@@ -9,8 +11,8 @@ export class EatenSound {
 
   constructor() {
     Transform.create(this.voice)
-    AssetLoad.create(this.voice, { assets: [BITE] })
-    AudioSource.create(this.voice, { audioClipUrl: BITE, playing: false, loop: false, global: true, volume: 0.95 })
+    AssetLoad.create(this.voice, { assets: [DEFEAT] })
+    AudioSource.create(this.voice, { audioClipUrl: DEFEAT, playing: false, loop: false, global: true, volume: GAME_SFX.defeat.volume })
   }
 
   play(eventId: string): void {
@@ -18,7 +20,7 @@ export class EatenSound {
     this.seen.add(eventId)
     if (this.seen.size > 32) this.seen.delete(this.seen.values().next().value!)
     if (EngineInfo.getOrNull(engine.RootEntity)?.sceneHidden) return
-    AudioSource.playSound(this.voice, BITE)
+    AudioSource.playSound(this.voice, DEFEAT)
   }
 
   update(): void {

@@ -1,12 +1,15 @@
 import { formatGameNumber } from '../shared/formatNumber'
-import { AvatarAnchorPointType, AvatarAttach, AvatarNametag, Billboard, BillboardMode,
+import { AvatarAttach, AvatarAnchorPointType, AvatarNametag, Billboard, BillboardMode,
   engine, Entity, Font, PlayerIdentityData, TextShape, Transform, VisibilityComponent } from '@dcl/sdk/ecs'
 import { Color3, Color4, Vector3 } from '@dcl/sdk/math'
+import { getPlatform } from '@dcl/sdk/platform'
 import { getPlayer } from '@dcl/sdk/src/players'
 import { FishState } from '../shared/messages'
 
 const LARGER = Color3.create(1, 0.22, 0.2)
 const SMALLER_OR_EQUAL = Color3.create(0.3, 1, 0.45)
+const DANGER_NUMBER_TEXT = Color3.White()
+const SAFE_NUMBER_TEXT = Color3.Black()
 export const NPC_NUMBER_DISTANCE = 40
 const PLAYER_NUMBER_DISTANCE = 100
 const FADE_DISTANCE = 15
@@ -14,6 +17,10 @@ export const NUMBER_UPDATE_INTERVAL = 0.1
 
 export function fishNumberColor(mass: number, myMass: number): Color3 {
   return mass > myMass ? LARGER : SMALLER_OR_EQUAL
+}
+
+export function fishNumberTextColor(frameColor: Color3): Color3 {
+  return frameColor.r > frameColor.g ? DANGER_NUMBER_TEXT : SAFE_NUMBER_TEXT
 }
 
 export function createFishNumber(label: Entity): void {
@@ -52,7 +59,8 @@ export function updateFishNumber(label: Entity, mass: number, myMass: number,
 
 interface PlayerNumber { anchor: Entity; label: Entity }
 
-// Every client creates its own labels and compares values with its own fish.
+// Desktop uses the native nameplate layout: one camera-scaled stack above the
+// display name. Other renderers retain a number on the avatar's nametag anchor.
 export class PlayerFishNumbers {
   private labels = new Map<string, PlayerNumber>()
   private elapsed = 0
@@ -61,14 +69,18 @@ export class PlayerFishNumbers {
     this.elapsed += dt
     if (this.elapsed < NUMBER_UPDATE_INTERVAL) return
     this.elapsed = 0
+    const platform = getPlatform()
+    if (platform === null) return
+    const nativePlate = platform === 'desktop'
     const camera = Transform.getOrNull(engine.CameraEntity)?.position
     const local = Transform.getOrNull(engine.PlayerEntity)?.position
-    if (!camera || !local) return
-    const byOwner = new Map(fish.map(state => [state.owner.toLowerCase(), state]))
+    if (!local || (!nativePlate && !camera)) return
+    const byOwner = new Map(fish.filter(state => !!state.owner && state.boardState === 2)
+      .map(state => [state.owner.toLowerCase(), state]))
     const localAddress = getPlayer()?.userId.toLowerCase()
     const players: { entity: Entity; address: string }[] = []
     if (localAddress) players.push({ entity: engine.PlayerEntity, address: localAddress })
-    // Collect before component mutations, and resolve fresh avatar entities each pass.
+    // Collect before component mutations, resolving current entity IDs every pass.
     for (const [entity, identity] of engine.getEntitiesWith(PlayerIdentityData)) {
       const address = identity.address.toLowerCase()
       if (address !== localAddress) players.push({ entity, address })
@@ -76,15 +88,32 @@ export class PlayerFishNumbers {
     const present = new Set<string>()
     for (const { entity, address } of players) {
       const state = byOwner.get(address)
-      if (!state) continue
-      present.add(address)
-      // Remove the old fixed-size plate; the normal player name is unaffected.
-      if (AvatarNametag.has(entity)) AvatarNametag.deleteFrom(entity)
       const position = Transform.getOrNull(entity)?.position
-      if (!position) continue
-      const distance = address === localAddress ? 0 : Vector3.distance(local, position)
+      const distance = address === localAddress ? 0
+        : position ? Vector3.distance(local, position) : PLAYER_NUMBER_DISTANCE
+      const show = !!state && !!position && distance < PLAYER_NUMBER_DISTANCE
+      if (!nativePlate || !show) {
+        if (AvatarNametag.has(entity)) AvatarNametag.deleteFrom(entity)
+      }
+      if (!show || !state || !position) continue
+      if (nativePlate) {
+        const label = formatGameNumber(state.mass)
+        const color = fishNumberColor(state.mass, myMass)
+        const textColor = fishNumberTextColor(color)
+        const current = AvatarNametag.getOrNull(entity)
+        if (current?.label !== label || current.labelColor?.r !== textColor.r ||
+            current.labelColor?.g !== textColor.g || current.labelColor?.b !== textColor.b ||
+            current.backgroundColor?.r !== color.r || current.backgroundColor?.g !== color.g ||
+            current.backgroundColor?.b !== color.b || current.borderColor?.r !== color.r ||
+            current.borderColor?.g !== color.g || current.borderColor?.b !== color.b) {
+          AvatarNametag.createOrReplace(entity, {
+            label, labelColor: textColor, backgroundColor: color, borderColor: color
+          })
+        }
+        continue
+      }
+      present.add(address)
       let view = this.labels.get(address)
-      if (!view && distance >= PLAYER_NUMBER_DISTANCE) continue
       if (!view) {
         const anchor = engine.addEntity()
         Transform.create(anchor, {})
@@ -95,9 +124,11 @@ export class PlayerFishNumbers {
         view = { anchor, label }
         this.labels.set(address, view)
       }
-      const cameraDistance = Vector3.distance(camera, Vector3.create(position.x, position.y + 1.5, position.z))
+      const cameraDistance = Vector3.distance(camera!,
+        Vector3.create(position.x, position.y + 1.5, position.z))
       const size = updateFishNumber(view.label, state.mass, myMass, cameraDistance, distance, PLAYER_NUMBER_DISTANCE)
-      Transform.getMutable(view.label).position.y = 0.25 + size * 0.55
+      // Compact spacing above the nametag anchor; no standing-height offset.
+      Transform.getMutable(view.label).position.y = 0.12 + size * 0.35
     }
     for (const [address, view] of this.labels) {
       if (present.has(address)) continue

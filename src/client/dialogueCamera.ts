@@ -16,6 +16,13 @@ export class DialogueCamera {
   private previousCamera?: Entity
   private previousInput: ReturnType<typeof InputModifier.getOrNull> = null
 
+  /** Keep Rean looking at the active close-up, even when the player stands beside her. */
+  get facingPosition(): Vector3 | undefined {
+    if (!this.focused || this.camera === undefined
+      || MainCamera.getOrNull(engine.CameraEntity)?.virtualCameraEntity !== this.camera) return undefined
+    return Transform.getOrNull(this.camera)?.position
+  }
+
   focus(guide: Entity): void {
     if (this.focused || !Transform.has(guide)) return
     const guidePosition = getWorldPosition(engine, guide)
