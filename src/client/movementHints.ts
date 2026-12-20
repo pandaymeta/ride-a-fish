@@ -45,18 +45,15 @@ export class MovementHints {
     // Teach swimming before showing the jump hint.
     state.jumpVisible = eligible && keyboard && riding && !this.swimPending && this.jumpPending
     state.moveLabel = riding ? 'Swim' : 'Move'
+    const trackingShop = interaction === 'Shop' && state.interactVisible && state.interactLabel === 'Shop'
     state.interactLabel = interaction
     // Mobile prompts feed the same E action as the native button and keyboard.
     state.interactTouchActions = NO_TOUCH_ACTIONS
     state.interactPointerFilter = 'none'
     state.interactVisible = !blocked && !!interaction
-    const mobile = isMobile(), ridePrompt = interaction === 'Ride'
-    state.interactWidth = ridePrompt ? (mobile ? 184 : 168) : mobile ? 144 : 112
-    state.interactHeight = ridePrompt ? (mobile ? 64 : 54) : mobile ? 52 : 36
-    state.interactKeySize = ridePrompt ? (mobile ? 40 : 36) : 24
-    state.interactKeyFontSize = ridePrompt ? (mobile ? 24 : 22) : 14
-    state.interactFontSize = ridePrompt ? 24 : 16
-    state.interactLabelWidth = ridePrompt ? 96 : 64
+    const mobile = isMobile()
+    state.interactWidth = mobile ? 144 : 112
+    state.interactHeight = mobile ? 52 : 36
     if (!state.moveVisible && !state.jumpVisible && !state.interactVisible) return
     const canvas = pickupCanvas()
     const anchor = projectPickup({ x: player.x, y: player.y + (riding ? .5 : 1), z: player.z }, canvas)
@@ -66,7 +63,7 @@ export class MovementHints {
     state.moveTop = Math.max(16, Math.min(canvas.safeHeight - 88, y - 36))
     state.jumpLeft = Math.max(16, Math.min(canvas.safeWidth - 148, x + 80))
     state.jumpTop = Math.max(16, Math.min(canvas.safeHeight - 96, y - 18))
-    // Keep the Talk hint anchored to Rean herself.
+    // Project the authored target once for both the keycap and its mobile tap area.
     const target = interactionPosition ? projectPickup(interactionPosition, canvas) : null
     state.interactVisible = state.interactVisible && target !== null
     if (target) {
@@ -78,10 +75,11 @@ export class MovementHints {
         state.interactVisible = false
         return
       }
-      state.interactLeft = Math.round(Math.max(16, Math.min(canvas.safeWidth - state.interactWidth - 16,
-        target.x - canvas.left - state.interactWidth / 2)))
-      state.interactTop = Math.round(Math.max(16, Math.min(canvas.safeHeight - state.interactHeight - 16,
-        target.y - canvas.top - state.interactHeight / 2)))
+      const left = Math.round(Math.max(16, Math.min(canvas.safeWidth - state.interactWidth - 16, targetLeft)))
+      const top = Math.round(Math.max(16, Math.min(canvas.safeHeight - state.interactHeight - 16, targetTop)))
+      // Keep the shop keycap inside the safe area and ignore one-pixel camera jitter.
+      if (!trackingShop || Math.abs(left - state.interactLeft) > 1) state.interactLeft = left
+      if (!trackingShop || Math.abs(top - state.interactTop) > 1) state.interactTop = top
       if (mobile && state.interactVisible) {
         state.interactTouchActions = TOUCH_PRIMARY
         state.interactPointerFilter = 'block'

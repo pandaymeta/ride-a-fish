@@ -3,10 +3,12 @@ import { revivalCost } from '../shared/revival'
 import { completeTutorialLesson, FISH_INTRO_SEEN, readTutorial, TUTORIAL_FISH, tutorialDialogue } from '../shared/tutorial'
 import { Storage } from '@dcl/sdk/server'
 import { PlayerProfile, Progress, RevivalState } from '../shared/messages'
-import { SPECIES } from '../shared/config'
+import { PLAYER_SKINS, SPECIES } from '../shared/config'
 
+// Index zero is always the starter. Zero size means a shop mount is locked.
+type MountProgress = Progress & { mountSizes: number[]; equippedMount: number; mountRevision: number }
 interface RecordState {
-  progress: Progress; guest: boolean; revision: number; savedRevision: number; saving: boolean; saveRequested: boolean
+  progress: MountProgress; guest: boolean; revision: number; savedRevision: number; saving: boolean; saveRequested: boolean
   peak: number; result: string; failures: number; retryAt: number
 }
 interface SaveJob { address: string; record: RecordState; promise: Promise<void>; resolve: () => void }
@@ -14,6 +16,8 @@ const KEY = 'ride-a-fish-progress-v3'
 const PREVIOUS_KEY = 'ride-a-fish-progress-v2'
 const LEGACY_KEY = 'ride-a-fish-progress-v1'
 const MAX_CONCURRENT_SAVES = 2
+// Entenium, the scene creator. A fresh local preview profile only, never a live save.
+const PREVIEW_TESTER = '0xaef7cdf5c0ce911e3491213a71bfc96cb28d5148'
 
 export class ProgressStore {
   readonly players = new Map<string, RecordState>()
@@ -42,18 +46,27 @@ export class ProgressStore {
       const source = raw ?? previous
       const legacy = canPersist && source === null ? await Storage.player.get<Progress>(address, LEGACY_KEY, { fresh: true }) : null
       // Preserve v2 collections; failed reads never become fresh saves.
-      const progress: Progress = source === null ? { version: 3, cash: 0,
+      const previewCoins = !this.persistent && !guest && address.toLowerCase() === PREVIEW_TESTER ? 1_000_000_000 : 0
+      const progress: Progress = source === null ? { version: 3, cash: previewCoins,
         counts: this.numbers([0, this.integer(legacy?.counts?.[1]), 0, 0]),
         largest: this.numbers([0, this.integer(legacy?.largest?.[1]), 0, 0]), best: this.integer(legacy?.best) }
         : { version: 3, cash: this.integer(source.cash ?? source.food), counts: this.numbers(source.counts),
           largest: this.numbers(source.largest), best: this.integer(source.best) }
       progress.tutorial = readTutorial(source?.tutorial)
-      progress.parkedMass = this.fishMass(source?.parkedMass)
+      // Older saves have just parkedMass. Give that progress to the free Clownfish.
+      const mountSizes = PLAYER_SKINS.map((_, i) => {
+        const size = source?.mountSizes?.[i]
+        return this.validFishMass(size) ? size : i === 0 ? this.fishMass(source?.parkedMass) : 0
+      })
+      const selected = source?.equippedMount ?? 0
+      const equippedMount = Number.isInteger(selected) && mountSizes[selected] > 0 ? selected : 0
+      const mounts = { mountSizes, equippedMount, mountRevision: this.integer(source?.mountRevision) }
+      progress.parkedMass = mountSizes[equippedMount]
       progress.cashRevision = this.integer(source?.cashRevision)
       progress.revival = this.readRevival(source?.revival)
-      this.players.set(address, { progress, guest, revision: 0, savedRevision: 0, saving: false, saveRequested: false,
+      this.players.set(address, { progress: { ...progress, ...mounts }, guest, revision: 0, savedRevision: 0, saving: false, saveRequested: false,
         peak: 0, failures: 0, retryAt: 0,
-        result: 'Find your Clownfish at the dock and press E to ride. Collect smaller fish and avoid larger predators.' })
+        result: 'Find your fish at the dock and press E to ride. Collect smaller fish and avoid larger predators.' })
       return true
     } catch (error) {
       console.error('[SERVER] Collection load failed; preserving existing storage.', String(error))
@@ -104,15 +117,54 @@ export class ProgressStore {
     }
   }
 
-  parkedMass(address: string): number {
-    return this.players.get(address)?.progress.parkedMass ?? 1
+  equippedMount(address: string): number {
+    return this.players.get(address)?.progress.equippedMount ?? 0
   }
 
-  park(address: string, mass: number): void {
+  parkedMass(address: string): number {
+    const progress = this.players.get(address)?.progress
+    return progress?.mountSizes[progress.equippedMount] ?? 1
+  }
+
+  bestSize(address: string): number {
+    const p = this.players.get(address)?.progress
+    if (!p) return 0
+    // Legacy saves and other mounts can contain a size higher than the best field.
+    return Math.max(...[p.best, ...p.mountSizes].filter(size => this.validFishMass(size)), 0)
+  }
+
+  park(address: string, mass: number, skin = this.equippedMount(address)): void {
     const p = this.players.get(address)
-    if (!p || !Number.isInteger(mass) || mass < 1 || mass > 0x7fffffff || p.progress.parkedMass === mass) return
-    p.progress.parkedMass = mass
+    if (!p || !this.validFishMass(mass) || !p.progress.mountSizes[skin] || p.progress.mountSizes[skin] === mass) return
+    p.progress.mountSizes[skin] = mass
+    if (skin === p.progress.equippedMount) p.progress.parkedMass = mass
     p.revision++
+  }
+
+  // The price, balance, size and unlock live in one checkpoint. Replayed requests
+  // cannot spend twice, and buying never grants a catch or changes the current ride.
+  mountAction(address: string, skin: number, buy: boolean, revision: number): string {
+    const p = this.players.get(address)
+    if (!p || this.hasPendingRevival(address)) return 'unavailable'
+    if (!Number.isInteger(skin) || skin < 0 || skin >= PLAYER_SKINS.length) return 'invalid'
+    const progress = p.progress
+    if (revision !== progress.mountRevision) return 'stale'
+    if (buy) {
+      if (progress.mountSizes[skin]) return 'owned'
+      const price = PLAYER_SKINS[skin].price, coins = this.integer(progress.cash)
+      if (coins < price) return 'insufficient'
+      progress.cash = coins - price
+      progress.cashRevision = this.cashRevision(address) + 1
+      progress.mountSizes[skin] = 1
+    } else {
+      if (!progress.mountSizes[skin]) return 'locked'
+      if (progress.equippedMount === skin) return 'current'
+      progress.equippedMount = skin
+      progress.parkedMass = progress.mountSizes[skin]
+    }
+    progress.mountRevision++
+    p.revision++
+    return buy ? 'purchased' : 'equipped'
   }
 
   grow(address: string, mass: number): void {
@@ -152,12 +204,13 @@ export class ProgressStore {
 
   hasPendingRevival(address: string): boolean { return this.players.get(address)?.progress.revival?.pending === true }
 
-  lose(address: string, eventId: string, mass: number, byShark: boolean, eaterName = ''): void {
+  lose(address: string, eventId: string, mass: number, byShark: boolean, eaterName = '', byMythic = false): void {
     const p = this.players.get(address)
     if (!p || !eventId || eventId.length > 128 || !this.validFishMass(mass) || p.progress.revival?.id === eventId) return
     // Keep the offer after departure; a repeated defeat notification cannot recreate a resolved offer.
-    p.progress.revival = { id: eventId, mass, byShark, pending: true, eaterName: byShark ? '' : cleanDisplayName(eaterName) }
-    p.progress.parkedMass = 1
+    p.progress.revival = { id: eventId, mass, byShark, byMythic, pending: true,
+      eaterName: byShark || byMythic ? '' : cleanDisplayName(eaterName) }
+    this.park(address, 1)
     p.revision++
   }
 
@@ -172,7 +225,7 @@ export class ProgressStore {
       p.progress.cash = cash - cost
       p.progress.cashRevision = this.integer(p.progress.cashRevision) + 1
     }
-    p.progress.parkedMass = choice === 1 ? offer.mass : 1
+    this.park(address, choice === 1 ? offer.mass : 1)
     p.progress.revival = { ...offer, pending: false }
     p.revision++
     return { status: choice === 1 ? 'revived' : 'respawned', changed: true }
@@ -181,10 +234,12 @@ export class ProgressStore {
   profile(address: string): PlayerProfile | undefined {
     const p = this.players.get(address)
     if (!p) return undefined
-    return { tutorialSteps: p.progress.tutorial!.steps, tutorialDialogues: p.progress.tutorial!.dialogues,
+    return { mountSizes: [...p.progress.mountSizes], equippedMount: p.progress.equippedMount,
+      mountRevision: p.progress.mountRevision, tutorialSteps: p.progress.tutorial!.steps, tutorialDialogues: p.progress.tutorial!.dialogues,
       cash: this.integer(p.progress.cash), cashRevision: this.cashRevision(address),
       revivalId: p.progress.revival?.id ?? '', revivalMass: p.progress.revival?.mass ?? 0,
-      revivalByShark: p.progress.revival?.byShark ?? false, revivalPending: p.progress.revival?.pending ?? false,
+      revivalByShark: p.progress.revival?.byShark ?? false, revivalByMythic: p.progress.revival?.byMythic ?? false,
+      revivalPending: p.progress.revival?.pending ?? false,
       revivalEaterName: p.progress.revival?.eaterName ?? '',
       counts: [...p.progress.counts], largest: [...p.progress.largest], best: p.progress.best,
       peak: p.peak, guest: p.guest, saveStatus: !this.persistent ? 'preview' : p.guest ? 'guest' : p.failures > 0 ? 'retrying'
@@ -230,7 +285,7 @@ export class ProgressStore {
   private async write({ address, record: p }: SaveJob): Promise<void> {
     p.saveRequested = false
     const revision = p.revision
-    const snapshot: Progress = { ...p.progress, tutorial: { ...p.progress.tutorial! },
+    const snapshot: Progress = { ...p.progress, mountSizes: [...p.progress.mountSizes], tutorial: { ...p.progress.tutorial! },
       counts: [...p.progress.counts], largest: [...p.progress.largest] }
     try {
       if (!await Storage.player.set(address, KEY, snapshot)) throw new Error('Storage did not confirm the save')
@@ -259,7 +314,8 @@ export class ProgressStore {
   private readRevival(value: RevivalState | undefined): RevivalState | undefined {
     if (!value || typeof value.id !== 'string' || !value.id || value.id.length > 128 || !this.validFishMass(value.mass)
       || typeof value.byShark !== 'boolean' || typeof value.pending !== 'boolean') return
-    return { id: value.id, mass: value.mass, byShark: value.byShark, pending: value.pending, eaterName: value.byShark ? '' : cleanDisplayName(value.eaterName) }
+    return { id: value.id, mass: value.mass, byShark: value.byShark, byMythic: value.byMythic === true,
+      pending: value.pending, eaterName: value.byShark || value.byMythic === true ? '' : cleanDisplayName(value.eaterName) }
   }
   private integer(value: unknown): number {
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0

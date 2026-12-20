@@ -5,8 +5,11 @@ import { movePlayerTo } from '~system/RestrictedActions'
 import { SEA_Y, SPEED } from '../shared/config'
 import { constrainToLagoon, moveFishInLagoon } from '../shared/lagoon'
 import { unlockedOceanRadius } from '../shared/oceanAreas'
-import { riderSeatOffsetY } from '../shared/fishGeometry'
-import { RIDER_HIP_HEIGHT } from './riderPose'
+import { MobileSeatTrack } from './mobileSeatTrack'
+import { mobileRideCameraTarget } from './mobileCameraControls'
+
+// Stay within mobile Explorer's short walkable-support probe when lowering the seat.
+const MAX_MOBILE_SEAT_DROP = .075
 
 // Native platform motion carries the avatar; input is gated by confirmed seating.
 export class FishMount {
@@ -25,14 +28,15 @@ export class FishMount {
   private boardTime = 0
   private retryWait = 0
   private attempts = 0
+  private supportJumpHeight = 0
   private placement?: Promise<void>
   private seatPromise?: Promise<boolean>
   private finishSeat?: (success: boolean) => void
   private readonly mobile = isMobile()
-  private previousSeat?: Vector3
+  private readonly track = new MobileSeatTrack()
 
-  constructor(readonly root: Entity, private height: () => number, private bodyRadius: () => number,
-    private onReseated: () => void, private mass: () => number) {
+  constructor(readonly root: Entity, private seatOffset: () => number, private bodyRadius: () => number,
+    private onReseated: () => void, private mass: () => number, private surfaceY: () => number) {
     this.platform = engine.addEntity()
     if (this.mobile) {
       const seat = this.position
@@ -47,14 +51,19 @@ export class FishMount {
   }
 
   get awaitingMovementRelease(): boolean { return this.releaseMovement }
+  get jumpSupportRaised(): boolean { return this.supportJumpHeight > .01 }
 
-  get seatHeight(): number { return this.height() / 2 - RIDER_HIP_HEIGHT }
+  // Keep the desktop support surface 5 cm below the avatar landing target.
+  get seatHeight(): number { return this.seatOffset() - .05 }
   get isSeated(): boolean { return this.seated && !this.disposed && !this.placement }
 
   get position(): Vector3 {
     const t = Transform.get(this.root)
-    const offset = Vector3.rotate(Vector3.create(0, riderSeatOffsetY(this.height()), 0), t.rotation)
-    return Vector3.add(t.position, offset)
+    const seatHeight = this.seatOffset()
+    if (this.mobile) {
+      return Vector3.create(t.position.x, this.surfaceY() + this.supportJumpHeight + seatHeight, t.position.z)
+    }
+    return Vector3.add(t.position, Vector3.rotate(Vector3.create(0, seatHeight, 0), t.rotation))
   }
 
   get landingPosition(): Vector3 {
@@ -64,14 +73,27 @@ export class FishMount {
     return this.mobile ? Vector3.create(seat.x, seat.y + 0.2, seat.z) : seat
   }
 
-  syncSupport(): void {
-    if (!this.mobile || this.disposed) return
+  syncSupport(jumpHeight = 0): void {
+    if (this.disposed) return
+    if (!this.mobile) {
+      // Use this frame's rendered scale, including any growth since the last snapshot.
+      const y = this.seatHeight - 0.05
+      if (Math.abs(Transform.get(this.platform).position.y - y) > 0.001) Transform.getMutable(this.platform).position.y = y
+      // The desktop floor inherits the final wave, jump and bank of the root.
+      // Record that world-space seat before the next avatar sample arrives.
+      if (this.seated) this.track.record(this.position)
+      return
+    }
+    // A large descent update can drop the capsule out of floor contact. Keep
+    // carrying the rider through the last part of the hop after a slow frame.
+    this.supportJumpHeight = Math.max(jumpHeight, this.supportJumpHeight - MAX_MOBILE_SEAT_DROP)
     const seat = this.position
     const position = Transform.get(this.platform).position
     if (Math.abs(position.x - seat.x) > 0.001 || Math.abs(position.z - seat.z) > 0.001
       || Math.abs(position.y - (seat.y - 0.125)) > 0.001) {
       Transform.getMutable(this.platform).position = Vector3.create(seat.x, seat.y - 0.125, seat.z)
     }
+    this.track.record(seat)
   }
 
   waitForSeat(recheck = false): Promise<boolean> {
@@ -79,7 +101,7 @@ export class FishMount {
     if (recheck && !this.finishSeat) {
       this.seated = false; this.boarding = true; this.releaseMovement = true
       this.stableTime = 0; this.boardTime = 0; this.settleDuration = 0.75
-      this.previousSeat = undefined
+      this.track.reset()
       this.seatPromise = undefined
     }
     if (this.seated) return Promise.resolve(true)
@@ -90,14 +112,12 @@ export class FishMount {
   update(dt: number, speedMultiplier = 1, enabled = true): void {
     this.moving = false; this.steering = 0
     if (this.disposed || this.failed) return
+    this.track.advance(dt)
     // Keep growth, idle wave motion and an existing overlap clear of the shore too.
     const rootPose = Transform.getMutable(this.root)
     const clearance = this.bodyRadius()
-    constrainToLagoon(rootPose.position, clearance, clearance, unlockedOceanRadius(this.mass()))
-    if (!this.mobile) {
-      const platform = Transform.getMutable(this.platform)
-      if (Math.abs(platform.position.y - (this.seatHeight - 0.05)) > 0.001) platform.position.y = this.seatHeight - 0.05
-    }
+    const outerRadius = unlockedOceanRadius(this.mass())
+    constrainToLagoon(rootPose.position, clearance, clearance, outerRadius)
     if (!this.checking) return
     this.retryWait = Math.max(0, this.retryWait - dt)
     if (this.boarding && (this.boardTime += dt) > 10) { this.fail(); return }
@@ -108,9 +128,7 @@ export class FishMount {
     const nearSeat = (target: Vector3): boolean => !!player
       && (player.x - target.x) ** 2 + (player.z - target.z) ** 2 <= tolerance ** 2
       && Math.abs(player.y - target.y) <= 0.3
-    // The player sample can lag the platform by one frame on mobile, especially in a jump.
-    const aligned = nearSeat(seat) || (this.mobile && !this.boarding && !!this.previousSeat && nearSeat(this.previousSeat))
-    this.previousSeat = { ...seat }
+    const aligned = nearSeat(seat) || (!this.boarding && !!player && this.track.contains(player, tolerance, .3))
     if (aligned) {
       this.driftTime = 0
       if (!this.seated) {
@@ -159,8 +177,8 @@ export class FishMount {
       const z = (Math.cos(yaw) * forward - Math.sin(yaw) * right) / length
       // Keep normal swimming speed down to 10 FPS. The lagoon sweep already
       // subdivides long steps, and the cap prevents a jump after a long stall.
-      const step = Math.min(dt, this.mobile ? 0.1 : 0.05) * SPEED * speedMultiplier
-      moveFishInLagoon(t.position, x * step, z * step, this.bodyRadius(), unlockedOceanRadius(this.mass()))
+      const step = Math.min(dt, 0.1) * SPEED * speedMultiplier
+      moveFishInLagoon(t.position, x * step, z * step, clearance, outerRadius)
       t.rotation = Quaternion.slerp(t.rotation, Quaternion.fromEulerDegrees(0, Math.atan2(x, z) * 180 / Math.PI, 0), 1 - Math.exp(-dt * 12))
     }
   }
@@ -180,10 +198,15 @@ export class FishMount {
 
   private async reseat(): Promise<void> {
     try {
+      this.track.reset()
       const seat = this.landingPosition
       const forward = Vector3.rotate(Vector3.Forward(), Transform.get(this.root).rotation)
-      const result = await movePlayerTo({ newRelativePosition: seat, duration: 0.12,
-        avatarTarget: Vector3.create(seat.x + forward.x * 10, seat.y, seat.z + forward.z * 10) })
+      const facing = Vector3.create(seat.x + forward.x * 10, seat.y, seat.z + forward.z * 10)
+      // A boarding retry can run after the first landing. Use the same framing.
+      // Once underway, preserve the player's chosen mobile camera and heading.
+      const avatarTarget = this.mobile && !this.boarding ? undefined : facing
+      const cameraTarget = this.mobile && this.boarding ? mobileRideCameraTarget(seat, facing) : undefined
+      const result = await movePlayerTo({ newRelativePosition: seat, duration: 0.12, avatarTarget, cameraTarget })
       if (result?.success !== false && this.checking && !this.disposed && !this.boarding) this.onReseated()
     } catch (error) {
       if (!this.disposed) console.log('[CLIENT] Retrying fish seat.', String(error))

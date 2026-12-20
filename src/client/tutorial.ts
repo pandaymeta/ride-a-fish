@@ -15,6 +15,7 @@ import { room, PlayerProfile } from '../shared/messages'
 import { onPlatform } from '../shared/config'
 import { FISH_INTRO_SEEN, GUIDE_DEFEAT_LINES, GUIDE_FINISH, GUIDE_LINES, GUIDE_NAME, GUIDE_RANGE, GUIDE_RETURN_LINE, GUIDE_WELCOME, TUTORIAL_COMPLETE,
   TUTORIAL_LESSONS, readTutorial, tutorialDialogue, tutorialFishArrow } from '../shared/tutorial'
+import { state as hud } from '../ui/RideHud'
 import { state } from '../ui/TutorialHud'
 import { state as respawnState } from '../ui/ReanRespawnHud'
 import { actions } from './state'
@@ -22,6 +23,10 @@ import { actions } from './state'
 type DefeatKind = keyof typeof GUIDE_DEFEAT_LINES
 type GuideSpeech = number | 'returning'
 type SpeechKind = GuideSpeech | DefeatKind
+
+function isDefeat(kind?: SpeechKind): kind is DefeatKind {
+  return typeof kind === 'string' && kind !== 'returning'
+}
 
 const GUIDE_ACK_RETRY = 1
 
@@ -83,7 +88,7 @@ export class TutorialClient {
     // Currency messages can overtake profiles. Never put an older balance back into the quote UI.
     const steps = profile.tutorialSteps & TUTORIAL_COMPLETE
     if (this.heardTutorialSteps !== undefined && (steps & ~this.heardTutorialSteps) !== 0) {
-      playGameSound(steps === TUTORIAL_COMPLETE ? 'tutorialComplete' : 'quest')
+      playGameSound('quest')
     }
     this.heardTutorialSteps = (this.heardTutorialSteps ?? 0) | steps
     const current = this.profile
@@ -92,7 +97,9 @@ export class TutorialClient {
     if (profile.revivalId && profile.revivalMass >= 1) {
       if (profile.revivalPending && !this.resolvedDefeats.has(profile.revivalId)) {
         if (this.revivalOffer?.id !== profile.revivalId) {
-          this.revivalOffer = { id: profile.revivalId, mass: profile.revivalMass, cause: profile.revivalByShark ? 'shark' : 'player', eaterName: profile.revivalEaterName ?? '' }
+          this.revivalOffer = { id: profile.revivalId, mass: profile.revivalMass,
+            cause: profile.revivalByShark ? 'shark' : profile.revivalByMythic ? 'mythic' : 'player',
+            eaterName: profile.revivalEaterName ?? '' }
           this.revivalRequest = undefined; this.revivalHint = ''
         }
       } else if (!profile.revivalPending) this.finishRevival(profile.revivalId)
@@ -110,7 +117,7 @@ export class TutorialClient {
   resetRevival(): void {
     this.revivalOffer = undefined; this.revivalRequest = undefined
     this.resolvedDefeats.clear(); this.revivalHint = ''; this.recoverySoundUntil = 0
-    if (this.speechKind === 'shark' || this.speechKind === 'player') this.closeSpeech()
+    if (isDefeat(this.speechKind)) this.closeSpeech()
   }
 
   private chooseRevival(revive: boolean): void {
@@ -150,7 +157,7 @@ export class TutorialClient {
     if (this.revivalOffer?.id !== id) return
     this.recoverySoundUntil = this.clock + 15
     this.revivalOffer = undefined; this.revivalRequest = undefined
-    if (this.speechKind === 'shark' || this.speechKind === 'player') this.closeSpeech()
+    if (isDefeat(this.speechKind)) this.closeSpeech()
   }
 
   updateRecoverySound(fishReady: boolean): void {
@@ -179,7 +186,7 @@ export class TutorialClient {
     this.available = available; this.obscured = obscured
     this.sendRevival()
     // The collection cue can continue after Rean finishes, until the book is opened.
-    if (obscured) this.indexHintPending = false
+    if (obscured && !hud.shopOpen) this.indexHintPending = false
     if (state.dialogueVisible && (!available || (obscured && !this.allowsIndex))) this.closeSpeech()
     if (this.animationUntil > 0 && this.clock >= this.animationUntil) { this.animationUntil = 0; this.play('Idle') }
     if (this.sampleClock >= .1) {
@@ -204,8 +211,8 @@ export class TutorialClient {
     }
     if (!obscured && state.dialogueVisible && this.clock - this.openedAt > .3) {
       if (respawnState.visible) {
-        if (inputSystem.isTriggered(InputAction.IA_SECONDARY, PointerEventType.PET_DOWN)) this.chooseRevival(true)
-        else if (inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN)) this.chooseRevival(false)
+        if (inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN)) this.chooseRevival(true)
+        else if (inputSystem.isTriggered(InputAction.IA_SECONDARY, PointerEventType.PET_DOWN)) this.chooseRevival(false)
       } else if (state.skipVisible && inputSystem.isTriggered(InputAction.IA_SECONDARY, PointerEventType.PET_DOWN)) this.skipGuide()
       else if (inputSystem.isTriggered(InputAction.IA_PRIMARY, PointerEventType.PET_DOWN)) this.acknowledge()
     }
@@ -256,7 +263,7 @@ export class TutorialClient {
     if (this.obscured || !state.dialogueVisible || this.speechKind === undefined
       || this.clock - this.openedAt < .25) return
     // Revival uses the labelled F/E choices instead of the single-button acknowledgement.
-    if (this.speechKind === 'shark' || this.speechKind === 'player') return
+    if (isDefeat(this.speechKind)) return
     playGameSound('ui')
     if (typeof this.speechKind === 'number') {
       const pages = GUIDE_LINES[this.speechKind].pages
@@ -309,14 +316,14 @@ export class TutorialClient {
     state.button = '<b>[E] ' + page.button + '</b>'
     state.skipVisible = this.speechKind === GUIDE_WELCOME || this.speechKind === GUIDE_FINISH
     const offer = this.revivalOffer
-    const choice = !!offer && (this.speechKind === 'shark' || this.speechKind === 'player')
+    const choice = !!offer && isDefeat(this.speechKind)
     state.choiceVisible = choice; respawnState.visible = choice
     if (choice && offer) {
       respawnState.speech = state.speech
       respawnState.speechTop = this.speechKind === 'shark' ? '10%' : '5%'
       const cost = revivalCost(offer.mass)
-      respawnState.reviveLabel = '<b>[F] Revive last fish size</b>'
-      respawnState.unavailableLabel = '<s>' + respawnState.reviveLabel + '</s>'
+      respawnState.reviveLabel = '<b>[E] Revive last fish size</b>'
+      respawnState.unavailableLabel = respawnState.reviveLabel
       respawnState.reviveCost = '<b>Cost ' + formatGameNumber(cost) + ' Coins</b>'
       respawnState.canRevive = this.connected && room.isReady() && !this.revivalRequest && (this.profile?.cash ?? 0) >= cost
       respawnState.canRespawn = this.connected && room.isReady() && !this.revivalRequest
@@ -338,7 +345,7 @@ export class TutorialClient {
     if (this.paintedSteps === profile.tutorialSteps) return
     this.paintedSteps = profile.tutorialSteps
     const done = TUTORIAL_LESSONS.map(item => (profile.tutorialSteps & item.bit) !== 0)
-    const labels = TUTORIAL_LESSONS.map((item, index) => done[index] ? '<s>' + item.title + '</s>' : item.title)
+    const labels = TUTORIAL_LESSONS.map(item => item.title)
     state.rideDone = done[0]; state.rideLabel = labels[0]
     state.foodDone = done[1]; state.foodLabel = labels[1]
     state.fishDone = done[2]; state.fishLabel = labels[2]

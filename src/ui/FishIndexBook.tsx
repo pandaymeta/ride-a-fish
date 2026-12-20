@@ -1,10 +1,12 @@
 /** @jsx ReactEcs.createElement */
 import ReactEcs, { UiEntity, Label } from '@dcl/sdk/react-ecs'
 import { actions } from '../client/state'
-import { GUIDE_BUTTON, INDEX_BOOK, textureReady } from '../client/startupTextures'
+import { GUIDE_BUTTON, INDEX_BOOK, INDEX_RARITY_DIAMOND, MARLIN_CREST, textureReady } from '../client/startupTextures'
 import { FishBookTile } from './FishBookTile'
+import { MythicRarityText } from '../client/mythicRarityText'
 
 export interface State {
+  marlinCrest: 0 | 1 | 3 | 10
   tileRadius: number
   newBadgeFont: number
   tile0NewDisplay: 'none' | 'flex'
@@ -44,6 +46,12 @@ export interface State {
   portraitX: number
   portraitY: number
   portraitSize: number
+  rarityDiamondX: number
+  rarityDiamondY: number
+  rarityDiamondW: number
+  rarityDiamondH: number
+  rarityDiamondBackingUvs: number[]
+  rarityDiamondColor: { r: number; g: number; b: number; a: number }
   rarityX: number
   rarityY: number
   rarityW: number
@@ -70,6 +78,7 @@ export interface State {
   statTextW: number
   statH: number
   statFont: number
+  cashValueFont: number
   statY0: number
   statY1: number
   statY2: number
@@ -104,6 +113,7 @@ export interface State {
   selectedName: string
   portrait: string
   rarity: string
+  rarityColor: { r: number; g: number; b: number; a: number }
   discovered: string
   caught: string
   largest: string
@@ -199,6 +209,13 @@ export const state: State = {
   "portraitX": 232,
   "portraitY": 176.8,
   "portraitSize": 288,
+  "rarityDiamondX": 167.2,
+  "rarityDiamondY": 420.83611111,
+  "rarityDiamondW": 28.7375,
+  "rarityDiamondH": 32.67361111,
+  // Copy the blank parchment immediately beside the baked diamond.
+  "rarityDiamondBackingUvs": [0.150390625, 0.3975694444, 0.150390625, 0.4409722222, 0.171875, 0.4409722222, 0.171875, 0.3975694444],
+  "rarityDiamondColor": { "r": 0.86, "g": 0.9, "b": 0.95, "a": 1 },
   "rarityX": 196.8,
   "rarityY": 416,
   "rarityW": 144,
@@ -225,6 +242,7 @@ export const state: State = {
   "statTextW": 336.8,
   "statH": 44,
   "statFont": 25.6,
+  "cashValueFont": 25.6,
   "statY0": 484,
   "statY1": 536,
   "statY2": 587.2,
@@ -259,10 +277,11 @@ export const state: State = {
   "selectedName": "<b>UNDISCOVERED</b>",
   "portrait": "assets/Images/ui/book/fish-silhouettes-uniform.png",
   "rarity": "<b>Common</b>",
-  "discovered": "<b>0 / 4 Discovered</b>",
+  "rarityColor": { "r": 0.28, "g": 0.29, "b": 0.32, "a": 1 },
+  "discovered": "<b>0 / 25 Discovered</b>",
   "caught": "<b>Caught:  0</b>",
   "largest": "<b>Largest:  --</b>",
-  "cashValue": "<b>Coin value:  2</b>",
+  "cashValue": "<b>Coins:  --</b>",
   "bestTime": "<b>Best Time:  --</b>",
   "tile0Image": "assets/Images/ui/book/fish-silhouettes-uniform.png",
   "tile0Outline": {
@@ -725,7 +744,8 @@ export const state: State = {
   "tile22NewDisplay": "none",
   "tile23NewDisplay": "none",
   "tile24NewDisplay": "none",
-  "tileRadius": 12.8
+  "tileRadius": 12.8,
+  "marlinCrest": 0
 }
 
 /** @ui-action */
@@ -736,102 +756,74 @@ export function FishIndexBook() {
   return <UiEntity uiTransform={{ width: state.width, height: state.height, positionType: 'absolute', position: { left: '50%', top: '50%' }, margin: { left: state.offsetX, top: state.offsetY }, overflow: 'visible', pointerFilter: 'block' }}
     uiBackground={textureReady(INDEX_BOOK) ? { texture: { src: INDEX_BOOK }, textureMode: 'stretch' }
       : { color: { r: .99, g: .86, b: .69, a: 1 } }}>
-    <Label value={state.selectedName} font="serif" fontSize={state.nameFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-center" textWrap="nowrap" uiTransform={{ width: state.nameW, height: state.nameH, positionType: 'absolute', position: { left: state.nameX, top: state.nameY }, pointerFilter: 'none' }} />
+    <Label value={state.selectedName} font="sans-serif" fontSize={state.nameFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-center" textWrap="nowrap" uiTransform={{ width: state.nameW, height: state.nameH, positionType: 'absolute', position: { left: state.nameX, top: state.nameY }, pointerFilter: 'none' }} />
     {textureReady(state.portrait)
       ? <UiEntity uiTransform={{ width: state.portraitSize, height: state.portraitSize, positionType: 'absolute', position: { left: state.portraitX, top: state.portraitY }, pointerFilter: 'none' }} uiBackground={{ texture: { src: state.portrait }, textureMode: 'stretch', uvs: state.portraitUvs }} />
-      : <Label value="?" font="serif" fontSize={state.portraitSize * .35} color={{ r: .4, g: .24, b: .11, a: 1 }} textAlign="middle-center"
+      : <Label value="<b>?</b>" font="sans-serif" fontSize={state.portraitSize * .35} color={{ r: .4, g: .24, b: .11, a: 1 }} textAlign="middle-center"
           uiTransform={{ width: state.portraitSize, height: state.portraitSize, positionType: 'absolute', position: { left: state.portraitX, top: state.portraitY }, pointerFilter: 'none' }} />}
-    <Label value={state.rarity} font="serif" fontSize={state.rarityFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-center" textWrap="nowrap" uiTransform={{ width: state.rarityW, height: state.rarityH, positionType: 'absolute', position: { left: state.rarityX, top: state.rarityY }, pointerFilter: 'none' }} />
-    <Label value={"<b>FISH INDEX</b>"} font="serif" fontSize={state.titleFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-center" textWrap="nowrap" uiTransform={{ width: state.titleW, height: state.titleH, positionType: 'absolute', position: { left: state.titleX, top: state.titleY }, pointerFilter: 'none' }} />
-    <Label value={state.discovered} font="serif" fontSize={state.discoveryFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-center" textWrap="nowrap" uiTransform={{ width: state.discoveryW, height: state.discoveryH, positionType: 'absolute', position: { left: state.discoveryX, top: state.discoveryY }, pointerFilter: 'none' }} />
+    {state.marlinCrest > 0 && textureReady(MARLIN_CREST) &&
+      <UiEntity uiTransform={{ width: state.portraitSize * .38, positionType: 'absolute',
+        position: { left: state.portraitX + state.portraitSize * .935, top: state.portraitY + state.portraitSize * .06 },
+        flexDirection: 'column', alignItems: 'center', pointerFilter: 'none' }}>
+        <UiEntity uiTransform={{ width: state.portraitSize * .20, height: state.portraitSize * .20, pointerFilter: 'none' }}
+          uiBackground={{ texture: { src: MARLIN_CREST }, textureMode: 'stretch' }} />
+        {state.marlinCrest >= 3 && <Label value={'<b>' + state.marlinCrest + '+ catches</b>'} font="sans-serif"
+          fontSize={state.rarityFont * .68} textAlign="middle-center" textWrap="nowrap" color={{ r: .31, g: .16, b: .22, a: 1 }}
+          uiTransform={{ width: '100%', height: state.rarityH * .5, pointerFilter: 'none' }} />}
+      </UiEntity>}
+    {textureReady(INDEX_BOOK) && textureReady(INDEX_RARITY_DIAMOND) &&
+      <UiEntity uiTransform={{ width: state.rarityDiamondW, height: state.rarityDiamondH, positionType: 'absolute',
+        position: { left: state.rarityDiamondX, top: state.rarityDiamondY }, pointerFilter: 'none' }}
+        uiBackground={{ texture: { src: INDEX_BOOK }, textureMode: 'stretch', uvs: state.rarityDiamondBackingUvs }}>
+        <UiEntity uiTransform={{ width: '100%', height: '100%', pointerFilter: 'none' }}
+          uiBackground={{ texture: { src: INDEX_RARITY_DIAMOND }, textureMode: 'stretch', color: state.rarityDiamondColor }} />
+      </UiEntity>}
+    <UiEntity uiTransform={{ width: state.rarityW, height: state.rarityH, positionType: 'absolute',
+      position: { left: state.rarityX, top: state.rarityY }, alignItems: 'center', justifyContent: 'center', pointerFilter: 'none' }}>
+      {state.rarity === '<b>Mythic</b>' ? <MythicRarityText panel="index" fontSize={state.rarityFont} />
+        : <Label value={state.rarity} font="sans-serif" fontSize={state.rarityFont} color={state.rarityColor}
+          textAlign="middle-center" textWrap="nowrap" uiTransform={{ width: '100%', height: '100%', pointerFilter: 'none' }} />}
+    </UiEntity>
+    <Label value={"<b>FISH INDEX</b>"} font="sans-serif" fontSize={state.titleFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-center" textWrap="nowrap" uiTransform={{ width: state.titleW, height: state.titleH, positionType: 'absolute', position: { left: state.titleX, top: state.titleY }, pointerFilter: 'none' }} />
+    <Label value={state.discovered} font="sans-serif" fontSize={state.discoveryFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-center" textWrap="nowrap" uiTransform={{ width: state.discoveryW, height: state.discoveryH, positionType: 'absolute', position: { left: state.discoveryX, top: state.discoveryY }, pointerFilter: 'none' }} />
     <UiEntity uiTransform={{ width: state.statIconSize, height: state.statH, positionType: 'absolute', position: { left: state.statIconX, top: state.statY0 }, pointerFilter: 'none' }} uiBackground={{ texture: { src: 'assets/Images/ui/book/stat-hook.png' }, textureMode: 'stretch' }} />
-    <Label value={state.caught} font="serif" fontSize={state.statFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-left" textWrap="nowrap" uiTransform={{ width: state.statTextW, height: state.statH, positionType: 'absolute', position: { left: state.statTextX, top: state.statY0 }, pointerFilter: 'none' }} />
+    <Label value={state.caught} font="sans-serif" fontSize={state.statFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-left" textWrap="nowrap" uiTransform={{ width: state.statTextW, height: state.statH, positionType: 'absolute', position: { left: state.statTextX, top: state.statY0 }, pointerFilter: 'none' }} />
     <UiEntity uiTransform={{ width: state.statIconSize, height: state.statH, positionType: 'absolute', position: { left: state.statIconX, top: state.statY1 }, pointerFilter: 'none' }} uiBackground={{ texture: { src: 'assets/Images/ui/book/stat-ruler.png' }, textureMode: 'stretch' }} />
-    <Label value={state.largest} font="serif" fontSize={state.statFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-left" textWrap="nowrap" uiTransform={{ width: state.statTextW, height: state.statH, positionType: 'absolute', position: { left: state.statTextX, top: state.statY1 }, pointerFilter: 'none' }} />
+    <Label value={state.largest} font="sans-serif" fontSize={state.statFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-left" textWrap="nowrap" uiTransform={{ width: state.statTextW, height: state.statH, positionType: 'absolute', position: { left: state.statTextX, top: state.statY1 }, pointerFilter: 'none' }} />
     <UiEntity uiTransform={{ width: state.statIconSize, height: state.statH, positionType: 'absolute', position: { left: state.statIconX, top: state.statY2 }, pointerFilter: 'none' }} uiBackground={{ texture: { src: 'assets/Images/ui/book/stat-coin.png' }, textureMode: 'stretch' }} />
-    <Label value={state.cashValue} font="serif" fontSize={state.statFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-left" textWrap="nowrap" uiTransform={{ width: state.statTextW, height: state.statH, positionType: 'absolute', position: { left: state.statTextX, top: state.statY2 }, pointerFilter: 'none' }} />
+    <Label value={state.cashValue} font="sans-serif" fontSize={state.cashValueFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-left" textWrap="nowrap" uiTransform={{ width: state.statTextW, height: state.statH, positionType: 'absolute', position: { left: state.statTextX, top: state.statY2 }, pointerFilter: 'none' }} />
     <UiEntity uiTransform={{ width: state.statIconSize, height: state.statH, positionType: 'absolute', position: { left: state.statIconX, top: state.statY3 }, pointerFilter: 'none' }} uiBackground={{ texture: { src: 'assets/Images/ui/book/stat-clock.png' }, textureMode: 'stretch' }} />
-    <Label value={state.bestTime} font="serif" fontSize={state.statFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-left" textWrap="nowrap" uiTransform={{ width: state.statTextW, height: state.statH, positionType: 'absolute', position: { left: state.statTextX, top: state.statY3 }, pointerFilter: 'none' }} />
+    <Label value={state.bestTime} font="sans-serif" fontSize={state.statFont} color={{ r: 0.27, g: 0.13, b: 0.075, a: 1 }} textAlign="middle-left" textWrap="nowrap" uiTransform={{ width: state.statTextW, height: state.statH, positionType: 'absolute', position: { left: state.statTextX, top: state.statY3 }, pointerFilter: 'none' }} />
     <UiEntity uiTransform={{ width: state.statDividerW, height: 1, positionType: 'absolute', position: { left: state.statDividerX, top: state.statDividerY }, pointerFilter: 'none' }} uiBackground={{ color: { r: .57, g: .34, b: .17, a: .45 } }} />
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH0, positionType: 'absolute', position: { left: state.col0, top: state.row0 } }}>
-      <FishBookTile slot={0} width={state.tileW} height={state.rowH0} image={state.tile0Image} uvs={state.tile0Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop0} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile0Outline} newDisplay={state.tile0NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH0, positionType: 'absolute', position: { left: state.col1, top: state.row0 } }}>
-      <FishBookTile slot={1} width={state.tileW} height={state.rowH0} image={state.tile1Image} uvs={state.tile1Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop0} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile1Outline} newDisplay={state.tile1NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH0, positionType: 'absolute', position: { left: state.col2, top: state.row0 } }}>
-      <FishBookTile slot={2} width={state.tileW} height={state.rowH0} image={state.tile2Image} uvs={state.tile2Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop0} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile2Outline} newDisplay={state.tile2NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH0, positionType: 'absolute', position: { left: state.col3, top: state.row0 } }}>
-      <FishBookTile slot={3} width={state.tileW} height={state.rowH0} image={state.tile3Image} uvs={state.tile3Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop0} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile3Outline} newDisplay={state.tile3NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH0, positionType: 'absolute', position: { left: state.col4, top: state.row0 } }}>
-      <FishBookTile slot={4} width={state.tileW} height={state.rowH0} image={state.tile4Image} uvs={state.tile4Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop0} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile4Outline} newDisplay={state.tile4NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH1, positionType: 'absolute', position: { left: state.col0, top: state.row1 } }}>
-      <FishBookTile slot={5} width={state.tileW} height={state.rowH1} image={state.tile5Image} uvs={state.tile5Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop1} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile5Outline} newDisplay={state.tile5NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH1, positionType: 'absolute', position: { left: state.col1, top: state.row1 } }}>
-      <FishBookTile slot={6} width={state.tileW} height={state.rowH1} image={state.tile6Image} uvs={state.tile6Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop1} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile6Outline} newDisplay={state.tile6NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH1, positionType: 'absolute', position: { left: state.col2, top: state.row1 } }}>
-      <FishBookTile slot={7} width={state.tileW} height={state.rowH1} image={state.tile7Image} uvs={state.tile7Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop1} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile7Outline} newDisplay={state.tile7NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH1, positionType: 'absolute', position: { left: state.col3, top: state.row1 } }}>
-      <FishBookTile slot={8} width={state.tileW} height={state.rowH1} image={state.tile8Image} uvs={state.tile8Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop1} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile8Outline} newDisplay={state.tile8NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH1, positionType: 'absolute', position: { left: state.col4, top: state.row1 } }}>
-      <FishBookTile slot={9} width={state.tileW} height={state.rowH1} image={state.tile9Image} uvs={state.tile9Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop1} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile9Outline} newDisplay={state.tile9NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH2, positionType: 'absolute', position: { left: state.col0, top: state.row2 } }}>
-      <FishBookTile slot={10} width={state.tileW} height={state.rowH2} image={state.tile10Image} uvs={state.tile10Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop2} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile10Outline} newDisplay={state.tile10NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH2, positionType: 'absolute', position: { left: state.col1, top: state.row2 } }}>
-      <FishBookTile slot={11} width={state.tileW} height={state.rowH2} image={state.tile11Image} uvs={state.tile11Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop2} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile11Outline} newDisplay={state.tile11NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH2, positionType: 'absolute', position: { left: state.col2, top: state.row2 } }}>
-      <FishBookTile slot={12} width={state.tileW} height={state.rowH2} image={state.tile12Image} uvs={state.tile12Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop2} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile12Outline} newDisplay={state.tile12NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH2, positionType: 'absolute', position: { left: state.col3, top: state.row2 } }}>
-      <FishBookTile slot={13} width={state.tileW} height={state.rowH2} image={state.tile13Image} uvs={state.tile13Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop2} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile13Outline} newDisplay={state.tile13NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH2, positionType: 'absolute', position: { left: state.col4, top: state.row2 } }}>
-      <FishBookTile slot={14} width={state.tileW} height={state.rowH2} image={state.tile14Image} uvs={state.tile14Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop2} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile14Outline} newDisplay={state.tile14NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH3, positionType: 'absolute', position: { left: state.col0, top: state.row3 } }}>
-      <FishBookTile slot={15} width={state.tileW} height={state.rowH3} image={state.tile15Image} uvs={state.tile15Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop3} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile15Outline} newDisplay={state.tile15NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH3, positionType: 'absolute', position: { left: state.col1, top: state.row3 } }}>
-      <FishBookTile slot={16} width={state.tileW} height={state.rowH3} image={state.tile16Image} uvs={state.tile16Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop3} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile16Outline} newDisplay={state.tile16NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH3, positionType: 'absolute', position: { left: state.col2, top: state.row3 } }}>
-      <FishBookTile slot={17} width={state.tileW} height={state.rowH3} image={state.tile17Image} uvs={state.tile17Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop3} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile17Outline} newDisplay={state.tile17NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH3, positionType: 'absolute', position: { left: state.col3, top: state.row3 } }}>
-      <FishBookTile slot={18} width={state.tileW} height={state.rowH3} image={state.tile18Image} uvs={state.tile18Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop3} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile18Outline} newDisplay={state.tile18NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH3, positionType: 'absolute', position: { left: state.col4, top: state.row3 } }}>
-      <FishBookTile slot={19} width={state.tileW} height={state.rowH3} image={state.tile19Image} uvs={state.tile19Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop3} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile19Outline} newDisplay={state.tile19NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH4, positionType: 'absolute', position: { left: state.col0, top: state.row4 } }}>
-      <FishBookTile slot={20} width={state.tileW} height={state.rowH4} image={state.tile20Image} uvs={state.tile20Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop4} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile20Outline} newDisplay={state.tile20NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH4, positionType: 'absolute', position: { left: state.col1, top: state.row4 } }}>
-      <FishBookTile slot={21} width={state.tileW} height={state.rowH4} image={state.tile21Image} uvs={state.tile21Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop4} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile21Outline} newDisplay={state.tile21NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH4, positionType: 'absolute', position: { left: state.col2, top: state.row4 } }}>
-      <FishBookTile slot={22} width={state.tileW} height={state.rowH4} image={state.tile22Image} uvs={state.tile22Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop4} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile22Outline} newDisplay={state.tile22NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH4, positionType: 'absolute', position: { left: state.col3, top: state.row4 } }}>
-      <FishBookTile slot={23} width={state.tileW} height={state.rowH4} image={state.tile23Image} uvs={state.tile23Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop4} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile23Outline} newDisplay={state.tile23NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
-    <UiEntity uiTransform={{ width: state.tileW, height: state.rowH4, positionType: 'absolute', position: { left: state.col4, top: state.row4 } }}>
-      <FishBookTile slot={24} width={state.tileW} height={state.rowH4} image={state.tile24Image} uvs={state.tile24Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop4} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile24Outline} newDisplay={state.tile24NewDisplay} newFont={state.newBadgeFont} />
-    </UiEntity>
+    <FishBookTile left={state.col0} top={state.row0} slot={0} width={state.tileW} height={state.rowH0} image={state.tile0Image} uvs={state.tile0Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop0} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile0Outline} newDisplay={state.tile0NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col1} top={state.row0} slot={1} width={state.tileW} height={state.rowH0} image={state.tile1Image} uvs={state.tile1Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop0} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile1Outline} newDisplay={state.tile1NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col2} top={state.row0} slot={2} width={state.tileW} height={state.rowH0} image={state.tile2Image} uvs={state.tile2Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop0} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile2Outline} newDisplay={state.tile2NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col3} top={state.row0} slot={3} width={state.tileW} height={state.rowH0} image={state.tile3Image} uvs={state.tile3Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop0} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile3Outline} newDisplay={state.tile3NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col4} top={state.row0} slot={4} width={state.tileW} height={state.rowH0} image={state.tile4Image} uvs={state.tile4Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop0} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile4Outline} newDisplay={state.tile4NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col0} top={state.row1} slot={5} width={state.tileW} height={state.rowH1} image={state.tile5Image} uvs={state.tile5Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop1} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile5Outline} newDisplay={state.tile5NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col1} top={state.row1} slot={6} width={state.tileW} height={state.rowH1} image={state.tile6Image} uvs={state.tile6Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop1} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile6Outline} newDisplay={state.tile6NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col2} top={state.row1} slot={7} width={state.tileW} height={state.rowH1} image={state.tile7Image} uvs={state.tile7Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop1} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile7Outline} newDisplay={state.tile7NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col3} top={state.row1} slot={8} width={state.tileW} height={state.rowH1} image={state.tile8Image} uvs={state.tile8Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop1} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile8Outline} newDisplay={state.tile8NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col4} top={state.row1} slot={9} width={state.tileW} height={state.rowH1} image={state.tile9Image} uvs={state.tile9Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop1} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile9Outline} newDisplay={state.tile9NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col0} top={state.row2} slot={10} width={state.tileW} height={state.rowH2} image={state.tile10Image} uvs={state.tile10Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop2} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile10Outline} newDisplay={state.tile10NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col1} top={state.row2} slot={11} width={state.tileW} height={state.rowH2} image={state.tile11Image} uvs={state.tile11Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop2} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile11Outline} newDisplay={state.tile11NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col2} top={state.row2} slot={12} width={state.tileW} height={state.rowH2} image={state.tile12Image} uvs={state.tile12Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop2} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile12Outline} newDisplay={state.tile12NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col3} top={state.row2} slot={13} width={state.tileW} height={state.rowH2} image={state.tile13Image} uvs={state.tile13Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop2} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile13Outline} newDisplay={state.tile13NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col4} top={state.row2} slot={14} width={state.tileW} height={state.rowH2} image={state.tile14Image} uvs={state.tile14Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop2} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile14Outline} newDisplay={state.tile14NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col0} top={state.row3} slot={15} width={state.tileW} height={state.rowH3} image={state.tile15Image} uvs={state.tile15Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop3} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile15Outline} newDisplay={state.tile15NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col1} top={state.row3} slot={16} width={state.tileW} height={state.rowH3} image={state.tile16Image} uvs={state.tile16Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop3} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile16Outline} newDisplay={state.tile16NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col2} top={state.row3} slot={17} width={state.tileW} height={state.rowH3} image={state.tile17Image} uvs={state.tile17Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop3} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile17Outline} newDisplay={state.tile17NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col3} top={state.row3} slot={18} width={state.tileW} height={state.rowH3} image={state.tile18Image} uvs={state.tile18Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop3} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile18Outline} newDisplay={state.tile18NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col4} top={state.row3} slot={19} width={state.tileW} height={state.rowH3} image={state.tile19Image} uvs={state.tile19Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop3} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile19Outline} newDisplay={state.tile19NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col0} top={state.row4} slot={20} width={state.tileW} height={state.rowH4} image={state.tile20Image} uvs={state.tile20Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop4} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile20Outline} newDisplay={state.tile20NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col1} top={state.row4} slot={21} width={state.tileW} height={state.rowH4} image={state.tile21Image} uvs={state.tile21Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop4} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile21Outline} newDisplay={state.tile21NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col2} top={state.row4} slot={22} width={state.tileW} height={state.rowH4} image={state.tile22Image} uvs={state.tile22Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop4} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile22Outline} newDisplay={state.tile22NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col3} top={state.row4} slot={23} width={state.tileW} height={state.rowH4} image={state.tile23Image} uvs={state.tile23Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop4} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile23Outline} newDisplay={state.tile23NewDisplay} newFont={state.newBadgeFont} />
+    <FishBookTile left={state.col4} top={state.row4} slot={24} width={state.tileW} height={state.rowH4} image={state.tile24Image} uvs={state.tile24Uvs} imageSize={state.tileImageSize} imageLeft={state.tileImageLeft} imageTop={state.rowImageTop4} stroke={state.selectedStroke} radius={state.tileRadius} outline={state.tile24Outline} newDisplay={state.tile24NewDisplay} newFont={state.newBadgeFont} />
     <UiEntity uiTransform={{ width: state.closeWidth, height: state.closeHeight, positionType: 'absolute', position: { left: state.closeX, top: state.closeY }, overflow: 'visible' }}
       uiBackground={textureReady(GUIDE_BUTTON) ? { texture: { src: GUIDE_BUTTON }, textureMode: 'stretch', color: { r: .75, g: .28, b: .25, a: 1 }, uvs: [.68, 0, .68, 1, 1, 1, 1, 0] }
         : { color: { r: .75, g: .28, b: .25, a: 1 } }} onMouseDown={() => closeBook()}>
-      <Label value="<b>X</b>" font="serif" fontSize={state.closeFont} color={{ r: 1, g: .94, b: .8, a: 1 }} textAlign="middle-center" textWrap="nowrap"
+      <Label value="<b>X</b>" font="sans-serif" fontSize={state.closeFont} color={{ r: 1, g: .94, b: .8, a: 1 }} textAlign="middle-center" textWrap="nowrap"
         uiTransform={{ width: state.closeWidth, height: state.closeHeight, positionType: 'absolute', position: { left: 0, top: 0 }, pointerFilter: 'none' }} />
     </UiEntity>
   </UiEntity>

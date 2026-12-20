@@ -37,4 +37,8 @@ npm ci
 npm run build
 ```
 
+## Audio credit
+
+The tutorial quest pencil stroke uses the Rhythmic pencil scratching sound from ElevenLabs. [ElevenLabs Sound Effects](https://elevenlabs.io/sound-effects/scratch-paper)
+
 [Game Design Document](design/gdd.md)

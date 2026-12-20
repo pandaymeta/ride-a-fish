@@ -26,10 +26,10 @@ export class FishJump {
     this.cooldown = Math.max(0, FISH_JUMP_COOLDOWN - age)
   }
 
-  update(dt: number, enabled: boolean, held: boolean): boolean {
+  update(dt: number, enabled: boolean, held: boolean, touchPressed = false): boolean {
     this.age = Math.min(FISH_JUMP_DURATION, this.age + dt)
     this.cooldown = Math.max(0, this.cooldown - dt)
-    const pressed = held && !this.held
+    const pressed = touchPressed || (held && !this.held)
     this.held = held
     if (!enabled || !pressed || this.cooldown > 0 || this.age < FISH_JUMP_DURATION) return false
     this.age = 0; this.cooldown = FISH_JUMP_COOLDOWN; this.predicted = true

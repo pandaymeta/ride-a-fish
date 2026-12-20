@@ -1,13 +1,13 @@
-import { Animator, AssetLoad, engine, Entity, getWorldRotation, GltfContainer, GltfNodeModifiers, Material, MaterialTransparencyMode,
-  Transform, VisibilityComponent } from '@dcl/sdk/ecs'
-import { Color3, Vector3 } from '@dcl/sdk/math'
+import { AssetLoad, engine, Entity, getWorldRotation, GltfContainer, GltfNodeModifiers, Material, MaterialTransparencyMode,
+  TextureWrapMode, Transform, Tween, VisibilityComponent } from '@dcl/sdk/ecs'
+import { Color3, Vector2, Vector3 } from '@dcl/sdk/math'
 import { FISH_MODELS } from '../shared/fishAssets'
 import { RIDER_SITTING_ANIMATION } from './riderPose'
 import { BOOST_TEXTURE, SHIELD_CELL_TEXTURE, textureReady } from './startupTextures'
 
 const BUBBLE_DIAMETER = 1.14
 const SHIELD_BUBBLE_MODEL = 'assets/Models/shield-geodesic-blue-v1.glb'
-const SHIELD_PULSE_CLIP = 'ShieldPulse'
+const SHIELD_GRADIENT_SPEED = 1 / 12 // One slow blue cycle every 12 seconds.
 
 export class FishPowerEffects {
   private shielded = false
@@ -15,12 +15,7 @@ export class FishPowerEffects {
   private bubble?: Entity
   private originalModifiers: Parameters<typeof GltfNodeModifiers.createOrReplace>[1] | null = null
 
-  // Capture the movement root before the visible fish is reparented to a rider anchor.
-  private readonly movementRoot: Entity
-
-  constructor(private body: Entity) {
-    this.movementRoot = Transform.get(body).parent ?? engine.RootEntity
-  }
+  constructor(private body: Entity) {}
 
   static preload(): void {
     const owner = engine.addEntity()
@@ -35,12 +30,11 @@ export class FishPowerEffects {
       if (shield && this.bubble === undefined) this.bubble = this.createBubble()
       if (this.bubble !== undefined) {
         VisibilityComponent.createOrReplace(this.bubble, { visible: shield, propagateToChildren: true })
-        // Native morph animation runs only while the shield is visible.
-        Animator.getMutable(this.bubble).states[0].playing = shield
+        Tween.getMutable(this.bubble).playing = shield
       }
     }
 
-    if (shield && this.bubble !== undefined) this.syncBubble()
+    if (shield && this.bubble !== undefined) this.syncBubble(this.bubble)
 
     boost = boost && textureReady(BOOST_TEXTURE)
     if (boost === this.boosted) return
@@ -65,49 +59,41 @@ export class FishPowerEffects {
 
   private createBubble(): Entity {
     const bubble = engine.addEntity()
-    // One shared mesh uses 32 fitted panels and four sparse morph targets.
-    // The baked pulse and small blue-violet/pink palette avoid per-panel scene entities.
-    Transform.create(bubble, { parent: this.movementRoot, scale: Vector3.create(BUBBLE_DIAMETER, BUBBLE_DIAMETER, BUBBLE_DIAMETER) })
+    // One closed mesh joins all 52 cells along shared edges.
+    // Soft blue gradients drive color and emission together; cell opacity stays stable.
+    // Inherit the fish's centre and uniform scale through growth and rider reattachment.
+    Transform.create(bubble, { parent: this.body, scale: Vector3.create(BUBBLE_DIAMETER, BUBBLE_DIAMETER, BUBBLE_DIAMETER) })
     GltfContainer.create(bubble, {
       src: SHIELD_BUBBLE_MODEL,
       visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0
     })
-    const texture = Material.Texture.Common({ src: SHIELD_CELL_TEXTURE })
+    const texture = Material.Texture.Common({ src: SHIELD_CELL_TEXTURE, wrapMode: TextureWrapMode.TWM_REPEAT })
     GltfNodeModifiers.create(bubble, { modifiers: [{ path: '', castShadows: false,
       material: { material: { $case: 'pbr', pbr: {
         texture, emissiveTexture: texture,
         albedoColor: { r: 1, g: 1, b: 1, a: 1 },
-        emissiveColor: Color3.White(), emissiveIntensity: 4,
-        metallic: 0, roughness: .6, specularIntensity: .1,
+        emissiveColor: Color3.White(), emissiveIntensity: 1.1,
+        metallic: 0, roughness: 1, specularIntensity: .1,
         transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND
       } } }
     }] })
-    Animator.create(bubble, { states: [{ clip: SHIELD_PULSE_CLIP, playing: false, loop: true,
-      speed: 1, weight: 1, shouldReset: true }] })
+    // Native texture animation avoids material rewrites from the scene each frame.
+    // Clients without texture tween support retain the static blue gradient.
+    Tween.setTextureMoveContinuous(bubble, Vector2.create(1, 0), SHIELD_GRADIENT_SPEED)
     return bubble
   }
 
-  private syncBubble(): void {
-    const bubble = this.bubble!
+  private syncBubble(bubble: Entity): void {
     const current = Transform.get(bubble)
-    const rotation = getWorldRotation(engine, this.movementRoot)
-    const fishScale = Transform.get(this.body).scale
-    const sx = BUBBLE_DIAMETER * fishScale.x
-    const sy = BUBBLE_DIAMETER * fishScale.y
-    const sz = BUBBLE_DIAMETER * fishScale.z
-    // Cancel the root's yaw, pitch and bank, while its position still carries the shield.
-    // Conjugation is the inverse of the unit world quaternion; no extra anchor is needed.
+    // Cancel yaw, pitch and bank to keep the shield upright.
+    const rotation = getWorldRotation(engine, this.body)
     if (Math.abs(current.rotation.x + rotation.x) < .00001
       && Math.abs(current.rotation.y + rotation.y) < .00001
       && Math.abs(current.rotation.z + rotation.z) < .00001
-      && Math.abs(current.rotation.w - rotation.w) < .00001
-      && Math.abs(current.scale.x - sx) < .0001
-      && Math.abs(current.scale.y - sy) < .0001
-      && Math.abs(current.scale.z - sz) < .0001) return
+      && Math.abs(current.rotation.w - rotation.w) < .00001) return
     const transform = Transform.getMutable(bubble)
     transform.rotation.x = -rotation.x; transform.rotation.y = -rotation.y
     transform.rotation.z = -rotation.z; transform.rotation.w = rotation.w
-    transform.scale.x = sx; transform.scale.y = sy; transform.scale.z = sz
   }
 
   private restoreMaterial(): void {

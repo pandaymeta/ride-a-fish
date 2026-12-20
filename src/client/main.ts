@@ -4,36 +4,44 @@ import { connectionMessage, progressMessage } from './connection'
 import { MovementHints } from './movementHints'
 import { TutorialClient } from './tutorial'
 import { BOARDING_SPOTS, BOARDING_SPOT_NAMES, visibleDockFish, withinBoardingRange } from '../shared/boarding'
-import { SnapshotAssembler } from '../shared/snapshots'
+import { mergeSwimmers, SnapshotAssembler } from '../shared/snapshots'
 import { DockDisembark } from './dockDisembark'
 import { DockBoarding } from './dockBoarding'
-import { engine, Transform } from '@dcl/sdk/ecs'
-import { getPlayer } from '@dcl/sdk/src/players'
+import { AvatarBase, AvatarEquippedData, engine, PlayerIdentityData, Transform } from '@dcl/sdk/ecs'
 import { isStateSyncronized } from '@dcl/sdk/network'
-import { COLLECTIBLE_SPECIES, collectedSpeciesCount, onPlatform, SEA_Y, SPECIES } from '../shared/config'
+import { onPlatform, SEA_Y } from '../shared/config'
 import { ArenaSnapshot, PlayerProfile, room } from '../shared/messages'
-import { setupUi } from '../ui'
+import { isMobile } from '@dcl/sdk/platform'
+import { setupGameHud } from './gameHud'
+import { waitingForTextures } from './startupTextures'
+import { MobileCameraControls } from './mobileCameraControls'
 import { actions } from './state'
 import { state } from '../ui/RideHud'
+import { state as zoneHud } from '../ui/OceanZoneHud'
 import { FishForm } from './fishForm'
-import { MobileRiderVisual } from './mobileRiderVisual'
 import { ArenaView } from './view'
 import { PickupEffects } from './pickupEffects'
 import { FishDiscovery } from './fishDiscovery'
 import { PowerupClient } from './powerups'
 import { EatenSound } from './eatenSound'
 import { IslandAudio } from './islandAudio'
-import { setupIndex, updateIndexProfile } from './indexPanel'
+import { setupIndex, markIndexDiscovery } from './indexPanel'
+import { MythicEvent } from './mythicEvent'
 import { SandFootprints } from './sandFootprints'
 import { StoolSeating } from './stoolSeating'
 import { OceanBoundarySigns } from './oceanBoundarySigns'
 import { OceanZoneClient } from './oceanZoneClient'
+import { FishShop } from './fishShop'
+import { LeaderboardsClient } from './leaderboards'
+import { setupShopOverlay } from './shopOverlay'
 import { setupIndexOverlay } from './indexOverlay'
 import { setupTutorialOverlay } from './tutorialOverlay'
-import { setupVisibleCursor } from './visibleCursor'
-import { setupMobileControls } from './mobileControls'
+import { setMobileRideJumpActive, setupMobileControls } from './mobileControls'
 
 const SNAPSHOT_TIMEOUT_MS = 3500
+// A dropped world update shouldn't cancel held input. Allow local steering
+// through a brief outage, with no additional prediction or interaction time.
+const STEERING_TIMEOUT_MS = 8000
 const BOARD_RETRY_MS = 750
 const BOARD_REQUEST_TIMEOUT_MS = 7000
 const BOARD_REPLY_MESSAGES: Record<string, string> = {
@@ -48,29 +56,34 @@ const BOARD_REPLY_MESSAGES: Record<string, string> = {
   accepted: 'Boarding was approved, but the fish update is delayed. Press E to try again.'
 }
 
-export function startClient(_localPreview = false): void {
+export function startClient(localPreview = false): void {
   setupMobileControls()
-  setupVisibleCursor()
-  setupIndex()
-  setupUi()
+  setupIndex(() => ({ profile, frame: snapshot.runId ? snapshot : undefined }))
+  setupGameHud()
   setupIndexOverlay()
   setupTutorialOverlay()
+  const shop = new FishShop()
+  const previewSession = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
+  const leaderboards = new LeaderboardsClient(previewSession)
+  setupShopOverlay(shop)
   const boundarySigns = new OceanBoundarySigns()
   const oceanZone = new OceanZoneClient()
+  const mythic = new MythicEvent()
   const pickups = new PickupEffects()
-  const discoveries = new FishDiscovery()
+  const discoveries = new FishDiscovery(markIndexDiscovery)
   const powerups = new PowerupClient()
   const eatenSound = new EatenSound()
   const islandAudio = new IslandAudio()
   const view = new ArenaView(pickup => pickups.predict(pickup), landing => islandAudio.splash(landing))
   const form = new FishForm(view)
-  const riderVisual = new MobileRiderVisual()
-  let snapshot: ArenaSnapshot = { runId: '', tick: 0, fish: [], food: [] }
+  const mobileCamera = new MobileCameraControls()
+  let snapshot: ArenaSnapshot = { runId: '', tick: 0, serverSecond: 0, fish: [], food: [] }
   const retiredRuns = new Set<string>()
   const snapshotAssembler = new SnapshotAssembler()
   let profile: PlayerProfile | undefined
   let loadStatus = 'loading'
   let address = '', lastSnapshot = 0, helloClock = 0, inputClock = 0, noticeUntil = 0
+  let sentReadyHello = false
   let boardSequence = 0
   let boardRequest: { fishId: number; requestId: string; deadline: number; retryAt: number; reply?: string } | undefined
   let boardFeedback = '', boardFeedbackUntil = 0, recoverRideAt = 0
@@ -80,16 +93,18 @@ export function startClient(_localPreview = false): void {
   let dockedFish: number | undefined
   let sceneReady = false
   let positionClock = 0
-  let lastReportedPosition: { x: number; y: number; z: number } | undefined
+  let lastReportedPosition: { x: number; y: number; z: number; seenTick?: number } | undefined
   let lastRecovery = 0, strandedClock = 0, sharkContactClock = 0
+  let nextRideDiagnostic = 0, nextGapDiagnostic = 0
+  let lastProfile = 0
   const tutorial = new TutorialClient(view)
   const movementHints = new MovementHints()
-  const stools = new StoolSeating(() => form.phase === 'lobby' && !boardRequest && !tutorial.busy)
+  const stools = new StoolSeating(() => !shop.open && state.indexDisplay !== 'flex' && form.phase === 'lobby' && !boardRequest && !tutorial.busy)
   new SandFootprints(() => form.phase === 'lobby' && !stools.busy)
   const requestBoarding = () => {
     const mine = snapshot.fish.find(f => f.owner === address)
     const position = Transform.getOrNull(engine.PlayerEntity)?.position
-    if (form.phase !== 'lobby' || boardRequest || stools.busy || tutorial.interacting
+    if (form.phase !== 'lobby' || boardRequest || shop.open || shop.waiting || stools.busy || tutorial.interacting
       || state.indexDisplay === 'flex' || !mine || mine.boardState !== 0 || !position || !withinBoardingRange(position, mine)) return
     if (tutorial.introduceFish(mine, position)) return
     const now = Date.now()
@@ -115,7 +130,12 @@ export function startClient(_localPreview = false): void {
     boardFeedback = message
     boardFeedbackUntil = Date.now() + 4500
   }
-  actions.toggleIndex = () => { if (tutorial.busy && !tutorial.allowsIndex) return; state.indexDisplay = state.indexDisplay === 'flex' ? 'none' : 'flex' }
+  actions.toggleIndex = () => {
+    if (state.indexDisplay === 'flex') return actions.closeIndex()
+    if (tutorial.busy && !tutorial.allowsIndex) return
+    if (shop.open) shop.close()
+    state.indexDisplay = 'flex'
+  }
   actions.returnToLobby = () => {
     boardRequest = undefined
     tutorial.cancel()
@@ -152,24 +172,20 @@ export function startClient(_localPreview = false): void {
   })
   room.onMessage('progressStatus', data => { loadStatus = data.status; profile = undefined })
   room.onMessage('profile', data => {
+    if (profile && data.mountRevision < profile.mountRevision) return
     loadStatus = 'ready'
     if (data.result && data.peak > 0 && data.result !== profile?.result) {
       notice(data.result)
       console.log('[CLIENT] Run result:', data.result)
     }
     profile = data
+    if (localPreview) lastProfile = Date.now()
     tutorial.apply(data)
-    updateIndexProfile(data)
     pickups.setCashBalance(data.cash, data.cashRevision)
     pickups.setCollection(data.counts)
     discoveries.applyProfile(data.counts)
-    state.collection = 'Fish Index  ' + collectedSpeciesCount(data.counts) + ' / ' + COLLECTIBLE_SPECIES.length
     state.best = 'Personal best  ' + formatGameNumber(data.best)
     state.result = data.result ? data.result + (data.peak ? '  Peak: ' + formatGameNumber(data.peak) : '') : ''
-    const labels = SPECIES.map((fish, i) => data.counts[i] > 0
-      ? fish.name + '  ·  ' + formatGameNumber(data.counts[i]) + ' caught  ·  best ' + formatGameNumber(data.largest[i])
-      : '???  ·  ' + fish.hint)
-    state.lime = labels[0]; state.puffer = labels[1]; state.tuna = labels[2]; state.grouper = labels[3]; state.shark = labels[4]
   })
   room.onMessage('revivalResult', data => { pickups.setCashBalance(data.cash, data.cashRevision) })
   room.onMessage('powerup', data => {
@@ -182,12 +198,14 @@ export function startClient(_localPreview = false): void {
     if (data.kind !== 2) view.confirmPickup(data.kind, data.target, data.tick, data.mass)
     pickups.pickup(data)
   })
-  function applySnapshot(data: ArenaSnapshot): void {
+  function applySnapshot(data: ArenaSnapshot, fullRoster = true): void {
     if (!data.runId || retiredRuns.has(data.runId)) return
     if (data.runId === snapshot.runId) {
       if (data.tick <= snapshot.tick) return
     } else if (snapshot.runId) {
       retiredRuns.add(snapshot.runId)
+      profile = undefined
+      shop.update(data.runId)
       boardRequest = undefined
       boardFeedbackUntil = 0
       pendingReturn = undefined
@@ -204,9 +222,17 @@ export function startClient(_localPreview = false): void {
     if (!mine && form.phase === 'fish') console.log('[CLIENT] Fish removed:', JSON.stringify({
       snapshotGapMs: Date.now() - lastSnapshot, contact: view.sharkContactDiagnostics(form.fishId)
     }))
-    snapshot = data; lastSnapshot = Date.now()
-    view.apply({ ...data, fish: visibleDockFish(data.fish, address) }, form.fishId)
-    powerups.apply(data.powerups ?? [], data.tick)
+    const receivedAt = Date.now()
+    if (localPreview && lastSnapshot && snapshot.runId === data.runId && receivedAt - lastSnapshot >= 350
+      && receivedAt >= nextGapDiagnostic) {
+      nextGapDiagnostic = receivedAt + 3000
+      console.log('[RIDE] Updates resumed', JSON.stringify({ gapMs: receivedAt - lastSnapshot,
+        serverTicks: data.tick - snapshot.tick, riding: form.phase === 'fish' }))
+    }
+    snapshot = data; lastSnapshot = receivedAt
+    mythic.apply(data)
+    view.apply({ ...data, fish: visibleDockFish(data.fish, address) }, form.fishId, fullRoster)
+    powerups.apply(data.powerups ?? [], data.tick, mine)
     if (mine?.id !== pendingReturn || mine?.boardState !== 2) pendingReturn = undefined
     if (!mine || (form.fishId !== undefined && form.fishId !== mine.id
       && (form.phase === 'fish' || form.phase === 'transforming' || form.phase === 'docking'))) {
@@ -234,7 +260,11 @@ export function startClient(_localPreview = false): void {
       actions.returnToLobby()
     }
   }
-  room.onMessage('snapshot', applySnapshot)
+  room.onMessage('snapshot', data => applySnapshot(data))
+  room.onMessage('swimmerUpdate', update => {
+    const complete = mergeSwimmers(snapshot, update)
+    if (complete) applySnapshot(complete, false)
+  })
   room.onMessage('snapshotPart', part => {
     if (retiredRuns.has(part.runId) || (part.runId === snapshot.runId && part.tick <= snapshot.tick)) return
     const complete = snapshotAssembler.add(part)
@@ -242,11 +272,17 @@ export function startClient(_localPreview = false): void {
   })
 
   engine.addSystem(dt => {
-    const player = getPlayer()
-    if (!player || !Transform.has(engine.PlayerEntity)) {
+    const identity = PlayerIdentityData.getOrNull(engine.PlayerEntity)
+    if ((!identity && !AvatarBase.has(engine.PlayerEntity) && !AvatarEquippedData.has(engine.PlayerEntity))
+      || !Transform.has(engine.PlayerEntity)) {
+      mobileCamera.update(dt, undefined)
+      mythic.display(false, false)
+      dock.setPromptVisible(false)
+      shop.update(snapshot.runId)
+      leaderboards.update(snapshot.runId, false)
       tutorial.cancel(); oceanZone.update(0, undefined, undefined, false); return
     }
-    address = player.userId.toLowerCase()
+    address = identity?.address.toLowerCase() ?? ''
     // Static scene authoring is a separate editor operation; never fake missing layout in runtime code.
     sceneReady = BOARDING_SPOTS.length === BOARDING_SPOT_NAMES.length
     const now = Date.now()
@@ -254,6 +290,7 @@ export function startClient(_localPreview = false): void {
     const serverReady = alive && room.isReady()
     const mine = snapshot.fish.find(f => f.owner === address)
     const playerPosition = Transform.get(engine.PlayerEntity).position
+    leaderboards.update(snapshot.runId, serverReady && !!profile, playerPosition)
     helloClock += dt; inputClock += dt
     // Publish the avatar's local motion in preview and production; persistence stays at checkpoints.
     positionClock += dt
@@ -262,22 +299,38 @@ export function startClient(_localPreview = false): void {
         playerPosition.y - lastReportedPosition.y, playerPosition.z - lastReportedPosition.z) > 0.04
       if (positionClock >= (moved ? 0.1 : 0.5)) {
         positionClock = 0
-        lastReportedPosition = { x: playerPosition.x, y: playerPosition.y, z: playerPosition.z }
+        // Acknowledge the last world update on the existing movement stream.
+        lastReportedPosition = { x: playerPosition.x, y: playerPosition.y, z: playerPosition.z,
+          seenTick: form.phase === 'fish' && mine?.boardState === 2 ? snapshot.tick : undefined }
         void room.send('riderPosition', lastReportedPosition)
       }
     }
-    if (isStateSyncronized() && helloClock >= (profile && alive ? 5 : 1)) {
-      helloClock = 0; void room.send('hello', { displayName: player.name })
+    const hudReady = sceneReady && serverReady && !!profile && !waitingForTextures()
+      && state.indexDisplay !== 'flex' && !tutorial.busy
+    if (isStateSyncronized() && ((hudReady && !sentReadyHello) || helloClock >= (profile && alive ? 5 : 1))) {
+      helloClock = 0
+      sentReadyHello ||= hudReady
+      void room.send('hello', { displayName: AvatarBase.getOrNull(engine.PlayerEntity)?.name ?? '',
+        previewSession: hudReady ? previewSession : undefined })
     }
     const connectionStatus = connectionMessage(room.isReady(), alive, lastSnapshot > 0, profile, loadStatus)
     state.save = connectionStatus || (profile ? progressMessage(profile) : 'Loading your progress…')
-    if (!sceneReady) { state.phase = 'Scene setup pending'; state.mass = 'Lobby and sea are being connected.'; return }
+    // The nearby stall remains clickable outside the open Index.
+    const atRest = sceneReady && serverReady && form.phase === 'lobby' && mine?.boardState === 0 &&
+      !boardRequest && !dockPending && !stools.busy && !tutorial.busy && !waitingForTextures()
+    shop.update(snapshot.runId, profile, atRest ? playerPosition : undefined)
+    if (!sceneReady) {
+      mobileCamera.update(dt, undefined); mythic.display(false, false); dock.setPromptVisible(false)
+      state.phase = 'Scene setup pending'; state.mass = 'Lobby and sea are being connected.'; return
+    }
     const riding = form.phase === 'fish' && mine?.boardState === 2
+    const steering = riding && !dockPending && state.indexDisplay !== 'flex'
+      && (alive || (lastSnapshot > 0 && room.isReady() && now - lastSnapshot < STEERING_TIMEOUT_MS))
     if (riding && mine) {
       state.phase = mine.shield > 0 ? 'Spawn protection  ' + Math.ceil(mine.shield) + 's' : (mine.powerShield ?? 0) > 0 ? 'Shield active · Keep collecting fish.' : 'Collect fish. Avoid the shark and bigger players.'
       state.mass = 'Fish size  ' + formatGameNumber(mine.mass)
     } else {
-      state.phase = form.phase === 'lobby' ? 'Island dock' : form.phase === 'transforming' ? 'Boarding your Clownfish…' : form.phase === 'docking' ? 'Stepping onto the dock…' : 'Returning to the island…'
+      state.phase = form.phase === 'lobby' ? 'Island dock' : form.phase === 'transforming' ? 'Boarding your fish…' : form.phase === 'docking' ? 'Stepping onto the dock…' : 'Returning to the island…'
       state.mass = 'Walk to your fish and press E to ride'
     }
     if (boardRequest) {
@@ -322,19 +375,36 @@ export function startClient(_localPreview = false): void {
     if (pendingReturn !== undefined && alive && inputClock >= 1) {
       inputClock = 0; void room.send('leave', { fishId: pendingReturn })
     }
-    const canInteract = serverReady && !!profile
-    tutorial.update(dt, !!profile && form.phase === 'lobby' && !boardRequest && !dockPending && !stools.busy, state.indexDisplay === 'flex', serverReady)
+    tutorial.update(dt, !!profile && form.phase === 'lobby' && !boardRequest && !dockPending && !stools.busy, state.indexDisplay === 'flex' || shop.open, serverReady)
+    // Rean and a player's nearby mount have first use of E.
+    const shopPrompt = atRest && !tutorial.interacting && mine && !withinBoardingRange(playerPosition, mine)
+      ? shop.interact() : undefined
+    const canInteract = serverReady && !!profile && !shop.open
+    const freeCamera = (canInteract || steering) && !tutorial.busy && !stools.busy && !boardRequest && !dockPending && state.indexDisplay !== 'flex'
+    mobileCamera.update(dt, freeCamera ?
+      (form.phase === 'lobby' ? 'lobby' : steering ? 'fish' : undefined) : undefined)
     powerups.updateControl(dt, mine, riding, alive, state.indexDisplay === 'flex')
-    view.update(dt, mine?.mass ?? 1, mine?.id, riding, riding && alive && !dockPending, powerups.controls, state.indexDisplay === 'flex')
-    form.updateRiderPose()
-    riderVisual.update(dt, player, form.phase === 'transforming', riding && alive,
-      view.localMountRoot, view.localSeatHeight)
+    setMobileRideJumpActive(isMobile() && riding && alive && !dockPending && state.indexDisplay !== 'flex')
+    view.update(dt, mine?.mass ?? 1, mine?.id, riding, riding && alive && !dockPending, powerups.controls, !steering)
+    if (localPreview && riding && !dockPending && state.indexDisplay !== 'flex' && now >= nextRideDiagnostic
+      && (dt >= .05 || now - lastSnapshot >= 350 || !view.localRiderSeated)) {
+      nextRideDiagnostic = now + 3000
+      console.log('[RIDE] Timing', JSON.stringify({ frameMs: Math.round(dt * 1000), snapshotAgeMs: now - lastSnapshot,
+        profileAgeMs: lastProfile ? now - lastProfile : undefined, transportReady: room.isReady(),
+        steering, seated: view.localRiderSeated, waitingForRelease: view.awaitingMovementRelease }))
+    }
+    form.updateRiderPose(steering)
     const fishPosition = view.localFishPosition
     const airborne = view.localFishAirborne
     tutorial.updateRecoverySound(form.phase === 'lobby' && !!mine && mine.boardState === 0
       && view.fish.has(mine.id) && !dockPending)
     const activeRider = riding && alive && !dockPending && view.localRiderSeated
-    oceanZone.update(dt, mine, fishPosition, activeRider && canInteract && !tutorial.busy && state.indexDisplay !== 'flex')
+    // During a short snapshot gap the rider keeps steering. Keep the last
+    // confirmed HUD for that same window without extending contact or input checks.
+    const hudConnected = lastSnapshot > 0 && now - lastSnapshot < STEERING_TIMEOUT_MS
+    const hudAllowed = !!profile && !shop.open && state.indexDisplay !== 'flex' && !tutorial.busy
+    mythic.display(hudConnected, hudAllowed, address)
+    oceanZone.update(dt, mine, fishPosition, hudConnected && hudAllowed && riding && !dockPending)
     boundarySigns.update(dt, riding && alive && fishPosition ? fishPosition : playerPosition,
       !canInteract || tutorial.busy || stools.busy || state.indexDisplay === 'flex')
     islandAudio.update(dt, playerPosition, activeRider ? fishPosition : undefined, airborne, powerups.controls.boosting, tutorial.busy)
@@ -351,13 +421,21 @@ export function startClient(_localPreview = false): void {
       else if (boardRequest || form.phase === 'transforming') boardingStatus = 'Boarding your fish…'
       else if (form.phase === 'lobby' && now < boardFeedbackUntil) boardingStatus = boardFeedback
     }
-    dock.update(dt, mine, form.phase, form.readyToRide, canInteract, !!boardRequest || dockPending || tutorial.interacting,
+    dock.update(dt, mine, form.phase, form.readyToRide, canInteract && !stools.busy && !shop.waiting, !!boardRequest || dockPending || tutorial.interacting,
       tutorial.fishArrowUnlocked, boardingStatus, tutorial.showingFishIntroduction)
     dockExit.update(dt, mine, riding && alive && state.indexDisplay !== 'flex', dockPending)
-    const interaction = tutorial.canTalk ? 'Talk' : canInteract && dock.canRide ? 'Ride' : canInteract && dockExit.canDock ? 'Dock' : ''
-    const interactionPosition = tutorial.canTalk ? tutorial.talkPosition : dock.canRide ? dock.promptPosition : dockExit.promptPosition
+    const interaction = tutorial.canTalk ? 'Talk' : shopPrompt ? 'Shop' : canInteract && dockExit.canDock ? 'Dock' : ''
+    const interactionPosition = tutorial.canTalk ? tutorial.talkPosition : shopPrompt ?? dockExit.promptPosition
     movementHints.update(canInteract, form.phase, riding, view.localRiderSeated && !view.awaitingMovementRelease,
       tutorial.busy || stools.busy || !!boardRequest || dockPending || state.indexDisplay === 'flex', playerPosition, fishPosition, airborne, interaction, interactionPosition)
+    // Send the contact position before any shark report instead of waiting
+    // for the next periodic avatar sample. The server resolves the pickup.
+    const target = powerups.updateContact(mine, fishPosition, activeRider)
+    if (target !== undefined && mine && fishPosition && isStateSyncronized() && room.isReady()) {
+      positionClock = 0
+      lastReportedPosition = { x: fishPosition.x, y: playerPosition.y, z: fishPosition.z, seenTick: snapshot.tick }
+      void room.send('riderPosition', { ...lastReportedPosition, powerup: { runId: snapshot.runId, eater: mine.id, target } })
+    }
     sharkContactClock += dt
     if (riding && alive && sharkContactClock >= 0.05) {
       const touching = view.localSharkContact(mine?.id)
@@ -370,14 +448,16 @@ export function startClient(_localPreview = false): void {
       notice('Unable to reseat your avatar. Please enter the arena again.')
       actions.returnToLobby()
     }
-    powerups.updateContact(mine, fishPosition, activeRider)
     eatenSound.update()
     pickups.update(dt, form.phase === 'fish', tutorial.highlightIndex)
-    discoveries.update(dt, serverReady && !!profile && state.indexDisplay !== 'flex' && !tutorial.busy)
+    // Pause discovery popups while the spawn or catch banner occupies the same spot.
+    discoveries.update(dt, canInteract && state.indexDisplay !== 'flex' && !tutorial.busy
+      && zoneHud.mythicNoticeDisplay !== 'flex')
     if (Date.now() > noticeUntil) state.notice = form.phase === 'fish'
-      ? view.awaitingMovementRelease ? 'Release WASD, then press again to swim.'
-        : 'WASD to ride · Drag to look · Scroll to zoom · Bigger players and sharks are dangerous'
-      : 'Find your Clownfish at the dock and press E. Discoveries survive each run.'
+      ? view.awaitingMovementRelease ? (isMobile() ? 'Release the joystick, then move it again to swim.' : 'Release WASD, then press again to swim.')
+        : isMobile() ? 'Joystick to swim · Drag to look · Pinch to zoom · Hold 1/2 to zoom or 3/4 to orbit'
+        : 'WASD to ride · Right-click to toggle mouse look · Scroll to zoom · Bigger players and sharks are dangerous'
+      : 'Find your fish at the dock and press E. Discoveries survive each run.'
   })
   console.log('[CLIENT] Ride A Fish client ready; waiting for the sea server.')
 }

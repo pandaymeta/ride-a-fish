@@ -2,7 +2,7 @@ import { playGameSound } from './gameSounds'
 import { LAGOON_CENTER_X, LAGOON_CENTER_Z } from '../shared/lagoon'
 import type { FishState } from '../shared/messages'
 import { DANGER_ZONE, OceanZoneTrigger, SAFE_ZONE, type ZonePoint } from '../shared/oceanZones'
-import { state } from '../ui/OceanZoneHud'
+import { state, ZONE_LABELS } from '../ui/OceanZoneHud'
 
 /** Local display only; server-side cached zones decide whether a player can be eaten. */
 export class OceanZoneClient {
@@ -30,7 +30,6 @@ export class OceanZoneClient {
       || transition.previous === DANGER_ZONE && zone === SAFE_ZONE
     if (visible && changedSafety && this.soundClock >= this.nextSoundAt
       && playGameSound(zone === DANGER_ZONE ? 'danger' : 'safe')) this.nextSoundAt = this.soundClock + 3
-    state.title = zone === SAFE_ZONE ? '<b>SAFE ZONE</b>' : zone === DANGER_ZONE ? '<b>DANGER ZONE</b>' : '<b>OCEAN LIMIT</b>'
-    state.color = zone === SAFE_ZONE ? { r: .10, g: .39, b: .18, a: 1 } : { r: .65, g: .12, b: .06, a: 1 }
+    Object.assign(state, ZONE_LABELS[zone])
   }
 }

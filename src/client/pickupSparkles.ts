@@ -26,9 +26,14 @@ export class PickupSparkles {
   private checkClock = 0
   private animationClock = 0
 
-  constructor(mobile = false) {
-    this.slots = Array.from({ length: mobile ? 2 : 4 },
+  constructor(full: boolean) {
+    this.slots = Array.from({ length: full ? 4 : 2 },
       () => ({ kind: -1, visible: false, stars: [] }))
+  }
+
+  useFullBudget(): void {
+    while (this.slots.length < 4) this.slots.push({ kind: -1, visible: false, stars: [] })
+    this.checkClock = 0
   }
 
   update(dt: number, views: ReadonlyMap<number, PickupView>, position?: Vector3): void {

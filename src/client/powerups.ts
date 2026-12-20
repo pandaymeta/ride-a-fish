@@ -2,9 +2,10 @@ import { playGameSound } from './gameSounds'
 import { AssetLoad, EngineInfo, engine, Entity, GltfContainer,
   Transform, VisibilityComponent } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
-import { isMobile } from '@dcl/sdk/platform'
+import { getPlatform } from '@dcl/sdk/platform'
 import { SEA_Y } from '../shared/config'
 import { distanceSquared } from '../shared/eating'
+import { ARENA_TICK_SECONDS } from '../shared/fishJump'
 import { FishState } from '../shared/messages'
 import { BOOST_DURATION, BOOST_MAX_MULTIPLIER, POWERUP_MODELS,
   PowerupGrant, PowerupState, powerupEatRadius, SHIELD_DURATION, SHIELD_MOBILE_MODEL, SHIELD_POWERUP } from '../shared/powerups'
@@ -13,11 +14,19 @@ import { PowerupSounds } from './powerupSounds'
 import { PickupSparkles } from './pickupSparkles'
 
 interface View { entity: Entity; state: PowerupState }
-interface Pending { kind: number; until: number }
-export interface LocalPowerControls { speedMultiplier: number; boosting: boolean; shieldPreview: boolean }
+const CONFIRM_GRACE = 1.25
+const MAX_PREVIEW_SECONDS = 3.5
+interface Pending { kind: number; eater: number; at: number; retryTick: number }
+export interface LocalPowerControls { speedMultiplier: number; boosting: boolean; shielded: boolean }
+
+function preload(models: string[]): void {
+  const loader = engine.addEntity()
+  Transform.create(loader)
+  AssetLoad.create(loader, { assets: models })
+}
 
 export class PowerupClient {
-  readonly controls: LocalPowerControls = { speedMultiplier: 1, boosting: false, shieldPreview: false }
+  readonly controls: LocalPowerControls = { speedMultiplier: 1, boosting: false, shielded: false }
   private views = new Map<number, View>()
   private pool: Entity[][] = [[], []]
   private pending = new Map<number, Pending>()
@@ -26,20 +35,35 @@ export class PowerupClient {
   private confirmed = new Map<number, number>()
   private seen = new Set<string>()
   private sounds = new PowerupSounds()
-  private readonly sparkles = new PickupSparkles(isMobile())
+  private platform = getPlatform()
+  private shieldModel = this.platform === null || this.platform === 'mobile' ? SHIELD_MOBILE_MODEL : POWERUP_MODELS[SHIELD_POWERUP]
+  private readonly sparkles = new PickupSparkles(this.platform !== null && this.platform !== 'mobile')
   private clock = 0
   private snapshotAge = 0
   private lastTick = 0
+  private latestGrant?: PowerupGrant
+  private grantAt = 0
   private popupUntil = 0
   private audioFishId?: number
   private audioShield = 0
   private audioBoost = 0
 
   constructor() {
-    const loader = engine.addEntity()
-    Transform.create(loader)
-    AssetLoad.create(loader, { assets: [...POWERUP_MODELS.map((model, kind) =>
-      kind === SHIELD_POWERUP && isMobile() ? SHIELD_MOBILE_MODEL : model)] })
+    preload(POWERUP_MODELS.map((model, kind) => kind === SHIELD_POWERUP ? this.shieldModel : model))
+  }
+
+  private resolvePlatform(): void {
+    if (this.platform !== null) return
+    this.platform = getPlatform()
+    if (this.platform === null || this.platform === 'mobile') return
+    this.sparkles.useFullBudget()
+    this.shieldModel = POWERUP_MODELS[SHIELD_POWERUP]
+    preload([this.shieldModel])
+    // A snapshot may already have spawned or pooled a portable pickup. Keep its identity and pose.
+    for (const view of this.views.values()) if (view.state.kind === SHIELD_POWERUP) {
+      GltfContainer.getMutable(view.entity).src = this.shieldModel
+    }
+    for (const entity of this.pool[SHIELD_POWERUP]) GltfContainer.getMutable(entity).src = this.shieldModel
   }
 
   resetSnapshotState(): void {
@@ -48,6 +72,7 @@ export class PowerupClient {
     this.blocked.clear()
     this.predictedEffects.clear()
     this.confirmed.clear()
+    this.latestGrant = undefined
     this.seen.clear()
     this.popupUntil = 0
     this.audioFishId = undefined; this.audioShield = 0; this.audioBoost = 0
@@ -57,11 +82,21 @@ export class PowerupClient {
     this.apply([], 0)
   }
 
-  apply(states: readonly PowerupState[], tick: number): void {
+  apply(states: readonly PowerupState[], tick: number, mine?: FishState): void {
+    this.resolvePlatform()
     this.snapshotAge = 0; this.lastTick = tick
+    // A grant may beat an older snapshot. Keep its timers until the world catches up.
+    const grant = this.latestGrant
+    if (grant && mine?.id === grant.eater && tick < grant.tick) {
+      const elapsed = this.clock - this.grantAt
+      mine.boost = Math.max(0, grant.boost - elapsed)
+      mine.powerShield = Math.max(0, grant.powerShield - elapsed)
+    } else this.latestGrant = undefined
     for (const [id, confirmedAt] of this.confirmed) if (tick >= confirmedAt) this.confirmed.delete(id)
     const active = states.filter(p => !this.confirmed.has(p.id))
     const present = new Set(active.map(p => p.id))
+    // If another rider won the pickup the new roster cancels our preview.
+    for (const id of this.pending.keys()) if (!present.has(id)) this.pending.delete(id)
     for (const id of this.blocked) if (!present.has(id)) this.blocked.delete(id)
     for (const [id, view] of this.views) if (!present.has(id)) {
       VisibilityComponent.createOrReplace(view.entity, { visible: false })
@@ -88,7 +123,8 @@ export class PowerupClient {
     if (this.seen.has(grant.eventId)) return
     this.seen.add(grant.eventId)
     if (this.seen.size > 256) this.seen.delete(this.seen.values().next().value!)
-    if (mine && grant.tick >= this.lastTick) {
+    if (mine?.id === grant.eater && grant.tick >= this.lastTick && grant.tick >= (this.latestGrant?.tick ?? 0)) {
+      this.latestGrant = grant; this.grantAt = this.clock
       mine.powerShield = grant.powerShield; mine.boost = grant.boost
       this.snapshotAge = 0
     }
@@ -107,36 +143,42 @@ export class PowerupClient {
   }
 
   updateControl(dt: number, mine: FishState | undefined, riding: boolean, alive: boolean, panelOpen: boolean): void {
+    this.resolvePlatform()
     this.clock += dt; this.snapshotAge += dt
     const active = riding && alive && !!mine && !EngineInfo.getOrNull(engine.RootEntity)?.sceneHidden
-    const boost = Math.max(0, (mine?.boost ?? 0) - this.snapshotAge)
+    const realBoost = Math.max(0, (mine?.boost ?? 0) - this.snapshotAge)
     const realShield = Math.max(0, (mine?.powerShield ?? 0) - this.snapshotAge)
     if (active && mine && mine.id === this.audioFishId) {
       // Abrupt resets, docking, death, and saved-state hydration are not expirations.
       if (this.audioShield > 0 && realShield === 0 && this.audioShield <= dt + .15) playGameSound('shieldExpired')
-      if (this.audioBoost > 0 && boost === 0 && this.audioBoost <= dt + .15) playGameSound('boostExpired')
+      if (this.audioBoost > 0 && realBoost === 0 && this.audioBoost <= dt + .15) playGameSound('boostExpired')
     }
     this.audioFishId = active ? mine?.id : undefined
-    this.audioShield = active ? realShield : 0; this.audioBoost = active ? boost : 0
-    const boosted = active && boost > 0
-    this.controls.speedMultiplier = boosted ? BOOST_MAX_MULTIPLIER : 1
-    this.controls.boosting = boosted
-    this.controls.shieldPreview = false
+    this.audioShield = active ? realShield : 0; this.audioBoost = active ? realBoost : 0
+    // Apply contact to the very next movement step. Only confirmed timers
+    // can play expiry sounds, and protection is always resolved by the server.
+    let boost = realBoost, shield = realShield
     for (const [id, pending] of this.pending) {
-      if (pending.until <= this.clock || !active) {
+      const age = this.clock - pending.at
+      // Ignore queued snapshots from before contact, but bound the preview even when offline.
+      const rejected = age >= CONFIRM_GRACE && this.lastTick >= pending.retryTick
+      if (!active || pending.eater !== mine?.id || age >= MAX_PREVIEW_SECONDS || rejected) {
         const view = this.views.get(id)
         if (view) {
           VisibilityComponent.createOrReplace(view.entity, { visible: true })
-          if (active) this.blocked.add(id)
+          if (active && pending.eater === mine?.id) this.blocked.add(id)
         }
         this.pending.delete(id)
-      } else if (pending.kind === SHIELD_POWERUP) this.controls.shieldPreview = true
+      } else if (pending.kind === SHIELD_POWERUP) shield = Math.max(shield, SHIELD_DURATION - age)
+      else boost = Math.max(boost, BOOST_DURATION - age)
     }
+    const boosted = active && boost > 0
+    this.controls.speedMultiplier = boosted ? BOOST_MAX_MULTIPLIER : 1
+    this.controls.boosting = boosted
+    this.controls.shielded = active && shield > 0
     if (!riding) this.blocked.clear()
     for (const [id, until] of this.predictedEffects) if (until <= this.clock || !riding) this.predictedEffects.delete(id)
     hud.display = active && !panelOpen ? 'flex' : 'none'
-    const shield = Math.max(0, (mine?.powerShield ?? 0) - this.snapshotAge,
-      this.controls.shieldPreview ? SHIELD_DURATION : 0)
     hud.shieldDisplay = active && shield > 0 ? 'flex' : 'none'
     hud.speedDisplay = boosted ? 'flex' : 'none'
     // Half-pixel steps keep the bars smooth without changing their UI width every frame.
@@ -149,7 +191,7 @@ export class PowerupClient {
     this.sparkles.update(dt, this.views, worldVisible ? Transform.getOrNull(engine.PlayerEntity)?.position : undefined)
   }
 
-  updateContact(mine: FishState | undefined, position: Vector3 | undefined, active: boolean): void {
+  updateContact(mine: FishState | undefined, position: Vector3 | undefined, active: boolean): number | undefined {
     const visible = active && !!mine && !!position && !EngineInfo.getOrNull(engine.RootEntity)?.sceneHidden
     this.sounds.update(visible)
     if (!visible || !mine || !position) return
@@ -159,11 +201,13 @@ export class PowerupClient {
       const distance = distanceSquared(position.x, position.z, view.state.x, view.state.z)
       if (distance > (radius + 0.2) * (radius + 0.2)) { this.blocked.delete(id); continue }
       if (this.blocked.has(id) || distance >= radius * radius) continue
-      this.pending.set(id, { kind: view.state.kind, until: this.clock + 1.25 })
+      const retryTick = this.lastTick + Math.ceil((this.snapshotAge + CONFIRM_GRACE) / ARENA_TICK_SECONDS)
+      this.pending.set(id, { kind: view.state.kind, eater: mine.id, at: this.clock, retryTick })
       this.predictedEffects.set(id, this.clock + 8)
       VisibilityComponent.createOrReplace(view.entity, { visible: false })
       this.sparkles.release(id)
       this.feedback(view.state.kind)
+      return id
     }
   }
 
@@ -186,7 +230,7 @@ export class PowerupClient {
     // Native height 0.999512 m; 1.26 m pickup, 50% larger than the previous shield.
     const scale = kind === SHIELD_POWERUP ? 1.26062 : 1.2
     Transform.create(entity, { scale: Vector3.create(scale, scale, scale) })
-    GltfContainer.create(entity, { src: kind === SHIELD_POWERUP && isMobile() ? SHIELD_MOBILE_MODEL : POWERUP_MODELS[kind], visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+    GltfContainer.create(entity, { src: kind === SHIELD_POWERUP ? this.shieldModel : POWERUP_MODELS[kind], visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
     return entity
   }
 }

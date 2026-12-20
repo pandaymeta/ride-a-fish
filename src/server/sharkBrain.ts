@@ -62,7 +62,7 @@ export class SharkBrain {
       if (fishInEatingContact(shark, target)) { this.goal = undefined; this.swimSpeed = 0; this.turnRate = 0; return }
       const dx = target.x - shark.x, dz = target.z - shark.z
       const distance = Math.max(0.001, Math.hypot(dx, dz))
-      const standOff = 0.346154 * fishBodyScale(shark)
+      const standOff = SHARK_RULES.standOffScale * fishBodyScale(shark)
       this.goal = { x: target.x - dx / distance * standOff, z: target.z - dz / distance * standOff }
       constrainSharkToWater(this.goal)
     }

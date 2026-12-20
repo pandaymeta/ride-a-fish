@@ -6,5 +6,5 @@ export function cleanDisplayName(value: unknown): string {
 
 export function playerDefeatMessage(displayName?: string): string {
   const name = cleanDisplayName(displayName)
-  return (name ? '@' + name : 'Another player') + " ate you! Stay away on Danger Zone or you'll get eaten!"
+  return (name || 'Another player') + " ate you! Stay away on Danger Zone or you'll get eaten!"
 }

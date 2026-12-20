@@ -1,22 +1,21 @@
 /** @jsx ReactEcs.createElement */
-import { formatGameNumber } from '../shared/formatNumber'
+import { formatHudCoins } from '../shared/formatNumber'
 import ReactEcs, { ReactEcsRenderer, UiEntity } from '@dcl/sdk/react-ecs'
-import { AssetLoad, engine, Transform } from '@dcl/sdk/ecs'
+import { engine, Transform } from '@dcl/sdk/ecs'
 import { Vector3 } from '@dcl/sdk/math'
 import { PickupNotice } from '../shared/messages'
-import { COLLECTIBLE_SPECIES, SEA_Y } from '../shared/config'
+import { COLLECTIBLE_SPECIES, SEA_Y, SPECIES } from '../shared/config'
 import type { LocalPickup } from './pickupPrediction'
 import { PickupSounds } from './pickupSounds'
 import { state } from '../ui/RideHud'
 import { pickupCanvas, pickupTarget, projectPickup, ScreenPoint } from './pickupProjection'
 
-const ICONS = ['assets/Images/KOFTE/Fish_07-card.png', 'assets/Images/KOFTE/Fish_17-card.png',
-  'assets/Images/KOFTE/Fish_06-card.png', 'assets/Images/KOFTE/Fish_05-card.png',
-  'assets/Images/KOFTE/Fish_20-card.png']
+import { PORTRAITS, portraitUvs } from './fishPortraits'
+
 const MAX_CARDS = 9
 interface Card {
   active: boolean; cash: boolean; age: number; duration: number; size: number
-  x: number; y: number; opacity: number; image: string; uvs: number[]; rotation: number; phase: number
+  x: number; y: number; opacity: number; image: string; slot: number; uvs: number[]; rotation: number; phase: number
   start: ScreenPoint; control: ScreenPoint; finish: ScreenPoint; perpendicular: ScreenPoint
 }
 function uvRotation(angle: number): number[] {
@@ -33,9 +32,9 @@ function backOut(t: number): number {
 
 // One capped sprite pool and one shared update, matching the Roblox reward flight.
 export class PickupEffects {
-  private cards: Card[] = Array.from({ length: MAX_CARDS }, (_, i) => ({
+  private cards: Card[] = Array.from({ length: MAX_CARDS }, () => ({
     active: false, cash: false, age: 0, duration: 0.85, size: 88,
-    x: 0, y: 0, opacity: 0, rotation: 360, phase: 1.7, image: ICONS[i % ICONS.length], uvs: uvRotation(0),
+    x: 0, y: 0, opacity: 0, rotation: 360, phase: 1.7, slot: 0, image: PORTRAITS[0].src, uvs: uvRotation(0),
     start: { x: 0, y: 0 }, control: { x: 0, y: 0 }, finish: { x: 0, y: 0 }, perpendicular: { x: 0, y: -1 }
   }))
   private seen = new Set<string>()
@@ -47,6 +46,7 @@ export class PickupEffects {
   private balance = -1
   private cashRevision = -1
   private cashPulse = 0
+  private cashFontLimit = Infinity
   private indexPulse = 0
   private indexGuideClock = 0
   private indexGuideWeight = 0
@@ -57,7 +57,6 @@ export class PickupEffects {
   constructor() {
     const owner = engine.addEntity()
     Transform.create(owner)
-    AssetLoad.create(owner, { assets: ICONS })
     ReactEcsRenderer.addUiRenderer(owner, () => this.render(), {
       virtualWidth: 1920, virtualHeight: 1080, screenInset: 'none', zIndex: 200
     })
@@ -72,8 +71,12 @@ export class PickupEffects {
       this.cashRevision = revision
     } else if (value <= this.balance) return
     this.balance = Math.max(0, Math.floor(value))
-    state.cash = formatGameNumber(this.balance)
-    state.cashTextWidth = Math.min(260, Math.max(36, state.cash.length * 28))
+    state.cash = formatHudCoins(this.balance)
+    // Keep room for the widest suffix even when the counter pulses.
+    const punctuation = state.cash.includes('.') || state.cash.includes(',')
+    const units = state.cash.length - (punctuation ? .5 : 0) + (state.cash.endsWith('M') ? .4 : 0)
+    this.cashFontLimit = (state.cashTextWidth - 4) / (units * .71)
+    state.cashFontSize = Math.min(this.resting.cashFont, this.cashFontLimit)
   }
 
   setCollection(counts: readonly number[]): void {
@@ -112,7 +115,7 @@ export class PickupEffects {
   private flight(event: LocalPickup, cash: boolean, index: number, count: number): void {
     const card = this.cards.find(item => !item.active)
     if (!card) { this.pulse(cash); return }
-    const canvas = pickupCanvas()
+    const canvas = pickupCanvas(true)
     const player = Transform.getOrNull(engine.PlayerEntity)?.position
     const source = projectPickup(Vector3.create(event.x, SEA_Y, event.z), canvas)
       ?? (player ? projectPickup(player, canvas) : null)
@@ -124,14 +127,16 @@ export class PickupEffects {
     const spread = cash ? (index - (count - 1) / 2) * 18 : 0
     const start = { x: source.x + perpendicular.x * spread, y: source.y + perpendicular.y * spread }
     const arc = cash ? 70 + Math.abs(spread) : 85
-    card.cash = cash; card.image = cash ? 'assets/Images/golden-coin.png' : ICONS[event.species] ?? ICONS[0]
+    card.cash = cash
+    card.slot = cash ? -1 : SPECIES[event.species].bookSlot
+    card.image = cash ? 'assets/Images/golden-coin.png' : PORTRAITS[card.slot].src
     card.size = cash ? 48 : 88; card.age = cash ? -index * 0.055 : 0
     card.duration = cash ? 0.52 + (index + 1) * 0.035 : 0.85
     card.rotation = cash ? 300 + (index + 1) * 70 : 360; card.phase = (index + 1) * 1.7
     card.start = start; card.finish = finish; card.perpendicular = perpendicular
     card.control = { x: start.x + (finish.x - start.x) * 0.48 + perpendicular.x * arc,
       y: start.y + (finish.y - start.y) * 0.48 + perpendicular.y * arc - (cash ? 45 : 55) }
-    card.x = start.x; card.y = start.y; card.opacity = 1; card.uvs = uvRotation(0); card.active = true
+    card.x = start.x; card.y = start.y; card.opacity = 1; card.uvs = cash ? uvRotation(0) : PORTRAITS[card.slot].uvs; card.active = true
   }
 
   update(dt: number, riding: boolean, highlightIndex = false): void {
@@ -153,13 +158,14 @@ export class PickupEffects {
       card.x = one * one * card.start.x + 2 * one * eased * card.control.x + eased * eased * card.finish.x + card.perpendicular.x * wobble
       card.y = one * one * card.start.y + 2 * one * eased * card.control.y + eased * eased * card.finish.y + card.perpendicular.y * wobble
       card.opacity = t > 0.82 ? (1 - t) / 0.18 : 1
-      card.uvs = uvRotation(t * card.rotation * Math.PI / 180)
+      const rotated = uvRotation(t * card.rotation * Math.PI / 180)
+      card.uvs = card.cash ? rotated : portraitUvs(card.slot, rotated)
       if (t >= 1) { card.active = false; this.pulse(card.cash) }
     }
     if (this.cashPulse > 0) {
       this.cashPulse = Math.max(0, this.cashPulse - dt)
       const strength = this.pulseStrength(this.cashPulse)
-      state.cashFontSize = this.resting.cashFont * (1 + strength * 0.22)
+      state.cashFontSize = Math.min(this.cashFontLimit, this.resting.cashFont * (1 + strength * 0.22))
       state.cashIconSize = this.resting.cashIcon * (1 + strength * 0.22)
       state.cashTint = { ...this.resting.cashTint, g: this.resting.cashTint.g + strength * 0.15 }
     }
@@ -173,13 +179,13 @@ export class PickupEffects {
     }
     // One owner composes the tutorial loop with the existing pickup pulse.
     // Ease into/out of a 1.8-second big-small-big cycle; keep the icon centred
-    // inside its existing 116px touch target, with no colour flashing.
+    // inside the book button, with no colour flashing.
     this.indexGuideWeight += ((highlightIndex ? 1 : 0) - this.indexGuideWeight) * (1 - Math.exp(-dt * 10))
     if (!highlightIndex && this.indexGuideWeight < .001) this.indexGuideWeight = 0
     if (highlightIndex || this.indexGuideWeight > 0) this.indexGuideClock += dt
     else this.indexGuideClock = 0
     const guideScale = 1 + this.indexGuideWeight * (.03 + .13 * Math.cos(this.indexGuideClock * Math.PI * 2 / 1.8))
-    state.indexIconSize = Math.min(116, this.resting.indexIcon * (1 + indexRewardStrength * .22) * guideScale)
+    state.indexIconSize = Math.min(64, this.resting.indexIcon * (1 + indexRewardStrength * .22) * guideScale)
   }
 
   private pulse(cash: boolean): void {
@@ -192,9 +198,10 @@ export class PickupEffects {
   }
 
   private render() {
+    if (!this.cards.some(card => card.active && card.age >= 0)) return null
     return <UiEntity uiTransform={{ width: '100%', height: '100%', positionType: 'absolute', position: { left: 0, top: 0 }, pointerFilter: 'none' }}>
-      {this.cards.map((card, index) => <UiEntity key={index} uiTransform={{
-        display: card.active && card.age >= 0 ? 'flex' : 'none', width: card.size, height: card.size,
+      {this.cards.map((card, index) => !card.active || card.age < 0 ? null : <UiEntity key={index} uiTransform={{
+        width: card.size, height: card.size,
         positionType: 'absolute', position: { left: card.x - card.size / 2, top: card.y - card.size / 2 },
         opacity: card.opacity, pointerFilter: 'none'
       }}>

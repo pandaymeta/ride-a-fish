@@ -1,8 +1,10 @@
 import { Animator, AssetLoad, Billboard, engine, Entity, getWorldPosition, GltfContainer, GltfNodeModifiers, Transform, VisibilityComponent } from '@dcl/sdk/ecs'
 import { Vector3 } from '@dcl/sdk/math'
+import { isMobile } from '@dcl/sdk/platform'
 import { GuideFacing } from './guideFacing'
 import { BOARDING_ARROW } from '../shared/boarding'
-import { nearestDockLanding } from '../shared/dockSurfaces'
+import { DOCK_RANGE, nearestDockLanding } from '../shared/dockSurfaces'
+import { fishBodyScale, riderShoreRadius } from '../shared/fishGeometry'
 import { lobbySurfaceY, routeAroundLobbyIsland } from '../shared/lobbyIsland'
 import { SEA_Y } from '../shared/config'
 import { segmentCrossesSand } from '../shared/sandCollision'
@@ -10,6 +12,7 @@ import type { ArenaSnapshot, FishState, PlayerProfile } from '../shared/messages
 import { TUTORIAL_COMPLETE, TUTORIAL_RIDE, tutorialDialogue } from '../shared/tutorial'
 import { chooseTutorialTarget, TutorialPoint, TutorialTarget } from '../shared/tutorialTargets'
 import { TutorialTrail } from './tutorialTrail'
+import { DOCK_APPROACH_STOP, dockRouteStartClearance, findDockTutorialRoute } from './dockTutorialRoute'
 
 // Each client owns its guide facing, marker and route; none are replicated to other players.
 export class TutorialGuidance {
@@ -21,6 +24,7 @@ export class TutorialGuidance {
   private previousSteps = -1
   private target?: TutorialTarget
   private path: TutorialPoint[] = []
+  private dockRouteRadius = 0
   private visible = false
   private footGoal?: number | 'boarding'
   private guideStart?: Vector3
@@ -108,40 +112,61 @@ export class TutorialGuidance {
         from => nearestDockLanding({ ...from, y: position.y }, Infinity), available, this.target)
       const changed = next?.kind !== this.target?.kind || next?.id !== this.target?.id
       if (changed) {
+        if (isMobile()) this.trail.resetMobileRoute()
         console.log('[TUTORIAL] Trail target:', next?.kind ?? 'waiting', next?.id ?? '')
       }
       this.target = next
-      // Keep the original arrows on one dock bearing; shoreline waypoints can
-      // double back and draw multiple scrolling ribbons on top of each other.
-      const directDock = next?.kind === 'dock'
-      const blocked = !directDock && this.path.length > 0 && segmentCrossesSand(position, this.path[0], .2)
-      if (changed || blocked || !this.path.length) {
-        this.path = []
-        this.trail.resetPath()
-      }
-      if (next && directDock) {
-        if (this.path.length > 1) this.trail.resetPath()
-        this.path.length = 1
-        this.path[0] = next
-      } else if (next && !this.path.length) {
-        let from: TutorialPoint = position
-        for (let n = 0; n < 8; n++) {
-          const point = routeAroundLobbyIsland(from, next, 0, .75)
-          if (Math.hypot(point.x - from.x, point.z - from.z) < .2) break
-          this.path.push(point)
-          if (point === next) break
-          from = point
+      if (next?.kind === 'dock') this.updateDockPath(position, riderShoreRadius(fishBodyScale(mine)), changed)
+      else {
+        const blocked = this.path.length > 0 && segmentCrossesSand(position, this.path[0], .2)
+        if (changed || blocked || !this.path.length) {
+          this.path = []
+          this.trail.resetPath()
         }
-      } else if (next) {
-        this.path[this.path.length - 1] = { x: next.x, z: next.z }
+        if (next && !this.path.length) {
+          let from: TutorialPoint = position
+          for (let n = 0; n < 8; n++) {
+            const point = routeAroundLobbyIsland(from, next, 0, .75)
+            if (Math.hypot(point.x - from.x, point.z - from.z) < .2) break
+            this.path.push(point)
+            if (point === next) break
+            from = point
+          }
+        } else if (next) {
+          this.path[this.path.length - 1] = { x: next.x, z: next.z }
+        }
       }
     }
-    while (this.path.length > 1 && Math.hypot(position.x - this.path[0].x, position.z - this.path[0].z) < 1.2) {
+    const docking = this.target?.kind === 'dock'
+    while (!docking && this.path.length > 1 && Math.hypot(position.x - this.path[0].x, position.z - this.path[0].z) < 1.2) {
       this.path.shift(); this.trail.resetPath()
     }
-    const distance = this.target ? Math.hypot(position.x - this.target.x, position.z - this.target.z) : 0
-    const stop = this.target?.kind === 'food' ? .4 : this.target?.kind === 'dock' ? 2.5 : .8
-    this.trail.update(dt, distance > stop ? position : undefined, this.path)
+    const goal = docking ? this.path[this.path.length - 1] : this.target
+    const distance = goal ? Math.hypot(position.x - goal.x, position.z - goal.z) : 0
+    const stop = docking ? DOCK_APPROACH_STOP : this.target?.kind === 'food' ? .4 : .8
+    const mobile = isMobile()
+    const from = mobile && !docking ? p ?? position : position
+    const canDock = docking && this.target && Math.hypot(position.x - this.target.x, position.z - this.target.z) <= DOCK_RANGE
+    const source = distance > stop && !canDock ? from : undefined
+    if (mobile) this.trail.updateMobileRide(dt, source, this.path)
+    else this.trail.update(dt, source, this.path)
     return this.target
+  }
+
+  private updateDockPath(position: TutorialPoint, radius: number, changed: boolean): void {
+    // Keep the chosen side stable and drop old bends once the fish can see
+    // a later waypoint. Recalculate if the fish swims off the route.
+    const clearance = dockRouteStartClearance(position, radius)
+    let visible = changed || radius > this.dockRouteRadius + .15 ? -1 : this.path.length - 1
+    while (visible >= 0 && segmentCrossesSand(position, this.path[visible], clearance)) visible--
+    if (visible < 0) {
+      this.path = findDockTutorialRoute(position, radius)
+      this.dockRouteRadius = radius
+      this.trail.resetPath()
+      if (isMobile() && !changed) this.trail.resetMobileRoute()
+    } else if (visible > 0) {
+      this.path.splice(0, visible)
+      this.trail.resetPath()
+    }
   }
 }

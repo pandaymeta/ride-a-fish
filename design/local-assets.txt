@@ -37,6 +37,8 @@ assets/Models/island-materials-v2/Wooden_Bridge_01A_Module_1.glb
 assets/Models/island-materials-v2/Wooden_Bridge_01A_Module_2-walkable.glb
 assets/Models/island-materials-v2/Wooden_Pillar_01A-walkable.glb
 assets/Models/island-materials-v2/Wooden_Pillar_02A-walkable.glb
+assets/Models/island-materials-v2/leaderboard-frame-albedo.png
+assets/Models/island-materials-v2/leaderboard-frame.glb
 assets/Models/island-materials-v2/prop-palette.png
 assets/Models/island-materials-v2/wood-stone-normal-v2.png
 assets/Models/island-materials-v2/wood-stone-orm-v2.png

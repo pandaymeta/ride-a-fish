@@ -1,5 +1,6 @@
 import { engine, Entity, getWorldPosition } from '@dcl/sdk/ecs'
 import { Vector3 } from '@dcl/sdk/math'
+import { getPlatform } from '@dcl/sdk/platform'
 import { FishWaterEffects } from './fishWaterEffects'
 
 export interface WaterEffectCandidate {
@@ -15,12 +16,21 @@ interface Slot { id?: number; effect: FishWaterEffects }
 export class FishWaterEffectsPool {
   private readonly slots: Slot[]
   private readonly selected: WaterEffectCandidate[] = []
+  private platform = getPlatform()
 
-  constructor(mobile = false) {
-    this.slots = Array.from({ length: mobile ? 2 : 4 }, () => ({ effect: new FishWaterEffects() }))
+  constructor() {
+    const full = this.platform !== null && this.platform !== 'mobile'
+    this.slots = Array.from({ length: full ? 4 : 2 }, () => ({ effect: new FishWaterEffects() }))
   }
 
   update(dt: number, candidates: readonly WaterEffectCandidate[], camera?: Vector3): void {
+    if (this.platform === null) {
+      this.platform = getPlatform()
+      if (this.platform !== null && this.platform !== 'mobile') {
+        // Keep the active local/near slots and their wake history as the budget expands.
+        while (this.slots.length < 4) this.slots.push({ effect: new FishWaterEffects() })
+      }
+    }
     this.selected.length = 0
     let local: WaterEffectCandidate | undefined
     for (const candidate of candidates) {

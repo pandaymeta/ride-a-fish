@@ -4,22 +4,23 @@ import { fishWaterHeight } from '../shared/fishGeometry'
 import { distanceSquared, fishInEatingContact } from '../shared/eating'
 
 interface Target extends FishState { tracking: boolean }
-interface Pose { at: number; x: number; z: number; yaw: number }
+interface Pose { at: number; x: number; z: number; yaw: number; mass: number; jumpTick?: number }
 
-// One shark and four riders: short server-owned pose histories validate visible contact.
-// No velocity prediction or overlapping delay gates can veto an on-screen bite.
+// Keep one short server-observed path per active rider for both directions of contact.
 export class SharkContact {
   private sharkId = -1
   private poses: Pose[] = []
   private riders = new Map<number, Pose[]>()
   private reports = new Map<number, { shark: number; tick: number; at: number }>()
 
+  riderPath(id: number): readonly Pose[] | undefined { return this.riders.get(id) }
+
   update(now: number, shark: FishState | undefined, fish: readonly Target[]): void {
     if (!shark || shark.id !== this.sharkId) {
       this.poses = []; this.reports.clear(); this.sharkId = shark?.id ?? -1
     }
     const append = (poses: Pose[], value: FishState): void => {
-      poses.push({ at: now, x: value.x, z: value.z, yaw: value.yaw })
+      poses.push({ at: now, x: value.x, z: value.z, yaw: value.yaw, mass: value.mass, jumpTick: value.jumpTick })
       if (poses.length > 16) poses.shift()
     }
     if (shark) append(this.poses, shark)

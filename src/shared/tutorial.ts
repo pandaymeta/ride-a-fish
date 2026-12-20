@@ -42,6 +42,7 @@ export const GUIDE_RETURN_LINE = {
 } as const
 export const GUIDE_DEFEAT_LINES = {
   shark: { text: 'Shark can be naughty sometimes!', button: 'Close' },
+  mythic: { text: 'You touched a bigger Mythic! Outgrow it before you get close.', button: 'Close' },
   player: { text: playerDefeatMessage(), button: 'Close' }
 } as const
 export const TUTORIAL_LESSONS = [

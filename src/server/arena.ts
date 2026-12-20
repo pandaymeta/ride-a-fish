@@ -1,27 +1,35 @@
+import { rollDangerSpecies, rollSafeSpecies, selectStockedAnchors } from './fishSpawns'
+import { isWildMythic, MYTHIC_INTERVAL, MYTHIC_DURATION, MYTHIC_SLOT } from '../shared/mythic'
+import { mythicBodyContact } from '../shared/fishContactGeometry'
+import { swimMythic } from './mythicSwim'
 import { chooseDockSeaPoint } from './tutorialSpawns'
 import { foodOutsideDock } from './foodClearance'
 import type { DockLanding } from '../shared/dockSurfaces'
 import { BOARDING_SPOTS, BOARDING_TIMEOUT } from '../shared/boarding'
 import { ARENA_TICK_SECONDS, FISH_JUMP_COOLDOWN } from '../shared/fishJump'
 import { insideLobbyIsland } from '../shared/lobbyIsland'
+import { RoamingContact } from './roamingContact'
 import { SharkContact } from './sharkContact'
 import { SharkBrain, type SharkBody } from './sharkBrain'
 import { isShark, SHARK_RULES, SHARK_SPECIES } from '../shared/shark'
 import { ENTRY_POINTS, ENTRY_SHIELD, FOOD_COUNT, SEA, SPECIES } from '../shared/config'
-import { FoodState, PickupNotice, SharkTouch } from '../shared/messages'
+import type { FoodState, MythicResult, PickupNotice, SharkTouch } from '../shared/messages'
 import { NpcAnchor } from '../shared/npcs'
 import { createFoodSpawns } from './foodSpawns'
 import { chooseAreaRespawnPoint, FOOD_SPACING, SpawnBlocker, SpawnPoint } from './respawnPoints'
-import { distanceSquared, fishInEatingContact, foodEatRadius } from '../shared/eating'
-import { ArenaPowerups, PowerupEvent } from './powerups'
+import { distanceSquared, fishInEatingContact, foodEatRadius, roamingCatchContact } from '../shared/eating'
+import { ArenaPowerups, PowerupEvent, type PowerupRider } from './powerups'
 import { insideLagoon, LAGOON_CENTER_X, LAGOON_CENTER_Z } from '../shared/lagoon'
 import { constrainSharkToWater, SHARK_WATER_MARGIN, withinSharkBoundary } from '../shared/sharkWaters'
-import { constrainToUnlockedOcean, OCEAN_AREAS, stockedOceanRadius } from '../shared/oceanAreas'
-import { areaAtPoint, foodGrowthAt, npcGrowthMass, npcRespawnSeconds } from '../shared/areaBalance'
+import { constrainToUnlockedOcean, OCEAN_AREAS, stockedOceanRadius, unlockedOceanRadius } from '../shared/oceanAreas'
+import { areaAtPoint, foodGrowthAt, npcRespawnSeconds } from '../shared/areaBalance'
+import { NPC_SIZE_RANGES } from '../shared/fishRarity'
 import { DANGER_ZONE, OceanZoneTrigger, type OceanZone } from '../shared/oceanZones'
 import { fishMaxRiderY } from '../shared/fishGeometry'
 
-interface Fish extends SharkBody {
+interface Fish extends SharkBody, PowerupRider {
+  trail?: RoamingContact
+  seenFrame?: { tick: number; received: number }
   boardingUntil: number
   dockLanding?: DockLanding
   powerShield: number; boost: number
@@ -50,9 +58,9 @@ export type ArenaEvent =
   | PowerupEvent
   | { type: 'catch'; owner: string; species: number; mass: number }
   | { type: 'end'; owner: string; reason: string }
-  | { type: 'eaten'; owner: string; eater: string; eventId: string; byShark: boolean; mass: number }
+  | { type: 'eaten'; owner: string; eater: string; eventId: string; byShark: boolean; byMythic: boolean; mass: number }
   | { type: 'growth'; owner: string; mass: number; checkpoint?: boolean }
-  | { type: 'parked'; owner: string; mass: number }
+  | { type: 'parked'; owner: string; mass: number; skin: number }
   | { type: 'pickup'; owner: string; coins: number; pickup: Omit<PickupNotice, 'cashTotal' | 'cashRevision'> }
 
 export class Arena {
@@ -68,15 +76,61 @@ export class Arena {
   private pickupSequence = 0
   private session = Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
   private pending: { at: number; slot: number; x: number; z: number }[] = []
+  private serverSecond: number
+  private mythicWindow = -1
+  private mythicReservation?: { window: number; ready: boolean; retryAt: number }
+  private marlinId?: number
+  private mythicResult?: MythicResult
   time = 0
   tick = 0
 
-  constructor(private readonly anchors: NpcAnchor[]) {
-    for (const anchor of anchors) this.spawnNpc(anchor)
-    createFoodSpawns(FOOD_COUNT, anchors).forEach(point => {
+  constructor(private readonly anchors: NpcAnchor[], private readonly now: () => number = Date.now,
+    private readonly onlinePlayers?: ReadonlyMap<string, unknown>,
+    private readonly reserveMythicWindow?: (window: number) => Promise<boolean>) {
+    this.serverSecond = Math.floor(this.now() / 1000)
+    const stockedAnchors = selectStockedAnchors(anchors)
+    for (const anchor of stockedAnchors) if (anchor.slot !== MYTHIC_SLOT) this.spawnNpc(anchor)
+    createFoodSpawns(FOOD_COUNT, stockedAnchors).forEach(point => {
       this.food.push({ id: this.nextFoodId++, ...point, respawnAt: 0 })
     })
     this.powerups.initialize()
+    this.updateMythic(this.serverSecond)
+  }
+
+  // Unix time keeps all servers on UTC :00 / :30 even after sleep or a late start.
+  // Record a successful spawn for the entire window, including after a catch.
+  private updateMythic(second: number): void {
+    const window = Math.floor(second / MYTHIC_INTERVAL)
+    const open = second % MYTHIC_INTERVAL < MYTHIC_DURATION
+    if (this.marlinId !== undefined && (!open || this.mythicWindow !== window)) {
+      this.fish.delete(this.marlinId)
+      this.marlinId = undefined
+      this.mythicResult = { second: this.mythicWindow * MYTHIC_INTERVAL + MYTHIC_DURATION, winner: '' }
+    }
+    if (!open || this.mythicWindow === window || !this.mythicSpawnAllowed(window, second)) return
+    const anchor = this.anchors[MYTHIC_SLOT]
+    const point = this.respawnPoint(anchor, true)
+    if (!point) return // Retry next second without consuming the event.
+    this.marlinId = this.spawnNpc({ ...anchor, ...point, yaw: Math.random() * Math.PI * 2 })
+    this.mythicWindow = window
+    this.mythicResult = undefined
+  }
+
+  private mythicSpawnAllowed(window: number, second: number): boolean {
+    if (!this.reserveMythicWindow) return true
+    if (this.mythicReservation?.window !== window) {
+      this.mythicReservation = { window, ready: false, retryAt: second }
+    }
+    const reservation = this.mythicReservation
+    if (second >= reservation.retryAt) {
+      // Reserve the window before showing a fish, even if the server stops before a catch can be saved.
+      reservation.retryAt = Infinity
+      void this.reserveMythicWindow(window).then(ready => { reservation.ready = ready }, error => {
+        reservation.retryAt = this.serverSecond + 10
+        console.error('[SERVER] Mythic window reservation will retry.', String(error))
+      })
+    }
+    return reservation.ready
   }
 
   getMount(owner: string): Fish | undefined {
@@ -88,12 +142,12 @@ export class Arena {
     return fish ? this.zoneTriggers.get(fish.id)?.zone : undefined
   }
 
-  reserve(owner: string, slot: number, mass = 1): boolean {
+  reserve(owner: string, slot: number, mass = 1, skin = 0): boolean {
     if (this.getMount(owner)) return true
     const p = BOARDING_SPOTS[slot]
     if (!p) return false
     const restoredMass = Number.isInteger(mass) && mass >= 1 && mass <= 0x7fffffff ? mass : 1
-    this.fish.set(this.nextId, { id: this.nextId++, owner, species: 0, skin: 0, slot: -1,
+    this.fish.set(this.nextId, { id: this.nextId++, owner, species: 0, skin, slot: -1,
       x: p.x, z: p.z, mass: restoredMass, yaw: p.yaw, shield: 0, tracking: false, tutorialProtected: false, powerShield: 0, boost: 0,
       boardState: 0, boardSlot: slot, boardingUntil: 0 })
     return true
@@ -110,7 +164,7 @@ export class Arena {
     const f = this.getMount(owner)
     if (!f || f.id !== id || f.boardState !== 1 || this.time > f.boardingUntil
       || this.time < f.boardingUntil - BOARDING_TIMEOUT + 0.8) return false
-    f.boardState = 2; f.tracking = true
+    f.boardState = 2; f.tracking = true; f.seenFrame = undefined
     f.tutorialProtected = tutorialProtected
     f.shield = tutorialProtected ? 0 : ENTRY_SHIELD
     return true
@@ -133,7 +187,7 @@ export class Arena {
     f.x = spot.x; f.z = spot.z; f.yaw = spot.yaw
     f.boardState = 0; f.tracking = false; f.boardingUntil = 0
     f.shield = 0; f.jumpTick = 0; f.motion = 0; f.dockLanding = undefined
-    this.events.push({ type: 'parked', owner, mass: f.mass })
+    this.events.push({ type: 'parked', owner, mass: f.mass, skin: f.skin })
     return true
   }
 
@@ -160,6 +214,35 @@ export class Arena {
     f.x = allowed.x; f.z = allowed.z; f.tracking = true
   }
 
+  acknowledgeFrame(owner: string, tick: number): void {
+    const rider = this.getMount(owner)
+    if (!rider || rider.boardState !== 2 || !rider.tracking || !Number.isInteger(tick)
+      || tick < 0 || tick > this.tick || tick < (rider.seenFrame?.tick ?? 0)) return
+    rider.seenFrame = { tick, received: this.tick }
+  }
+
+  // The avatar transform can lag a seated fish. Accept one movement-validated
+  // contact for the next pickup pass without moving the rider for combat.
+  reportPowerupTouch(owner: string, target: number, position: { x: number; y: number; z: number }): void {
+    const rider = this.getMount(owner)
+    if (!rider?.tracking || rider.boardState !== 2 || position.y > fishMaxRiderY(rider)) return
+    const { x, z } = position
+    if (!insideLagoon(x, z) || distanceSquared(x, z, LAGOON_CENTER_X, LAGOON_CENTER_Z) > unlockedOceanRadius(rider.mass) ** 2
+      || distanceSquared(x, z, rider.x, rider.z) > 2.5 ** 2) return
+    rider.powerupTouch = { target, x, z }
+  }
+
+  reportRoamingTouch(owner: string, report: { eater: number; prey: number; tick: number },
+    sample?: { x: number; y: number; z: number }): void {
+    const rider = this.getMount(owner), prey = this.fish.get(report.prey)
+    if (!rider || rider.id !== report.eater || rider.boardState !== 2 || !rider.tracking || !prey?.trail) return
+    if (rider.mass <= prey.mass || prey.shield > 0 || !withinSharkBoundary(rider)) return
+    const position = sample && sample.y <= fishMaxRiderY(rider) && withinSharkBoundary(sample)
+      && distanceSquared(sample.x, sample.z, LAGOON_CENTER_X, LAGOON_CENTER_Z) <= unlockedOceanRadius(rider.mass) ** 2
+      ? sample : undefined
+    prey.trail.report(this.tick, rider.id, report.tick, rider.seenFrame, position)
+  }
+
   confirmSharkContact(owner: string, report: SharkTouch): void {
     const { eater, prey, tick } = report
     const rider = this.getMount(owner), shark = this.fish.get(eater)
@@ -182,12 +265,19 @@ export class Arena {
   step(dt: number): void {
     this.time += dt
     this.tick++
+    const second = Math.floor(this.now() / 1000)
+    if (second > this.serverSecond) {
+      this.serverSecond = second
+      this.updateMythic(second)
+    }
     for (let i = this.pending.length - 1; i >= 0; i--) {
       const spawn = this.pending[i]
-      if (spawn.at > this.time) continue
+      const anchor = this.anchors[spawn.slot]
+      const now = this.respawnClock(anchor.species === SHARK_SPECIES)
+      if (spawn.at > now) continue
       const point = this.respawnPoint(spawn, true)
-      if (!point) { spawn.at = this.time + 1; continue }
-      this.spawnNpc({ ...this.anchors[spawn.slot], ...point, yaw: Math.random() * Math.PI * 2 })
+      if (!point) { spawn.at = now + 1; continue }
+      this.spawnNpc({ ...anchor, ...point, yaw: Math.random() * Math.PI * 2 })
       this.pending.splice(i, 1)
     }
     const list = Array.from(this.fish.values())
@@ -206,7 +296,7 @@ export class Arena {
         continue
       }
       f.shield = Math.max(0, f.shield - dt)
-      // Static NPCs remain collectible-only; the shark has its own player-only brain.
+      // Only riders collect food.
       if (!f.owner || !f.tracking) continue
       this.eatFood(f)
     }
@@ -222,22 +312,30 @@ export class Arena {
       .map(f => ({ ...f })).sort((a, b) => b.mass - a.mass || a.id - b.id)
     for (const eater of ordered) {
       const predator = isShark(eater)
-      if ((eater.owner && eater.boardState !== 2) || (!eater.owner && !predator) || !eater.tracking || !this.fish.has(eater.id)) continue
+      const mythic = isWildMythic(eater)
+      if ((!eater.owner && !predator && !mythic) || !eater.tracking || !this.fish.has(eater.id)) continue
       for (const prey of ordered) {
         if (eater.id === prey.id || !this.fish.has(prey.id) || eater.mass <= prey.mass) continue
         // Both players must be in Danger Zone. Never allow a bite across the safe boundary.
         if (eater.owner && prey.owner && (this.zoneTriggers.get(eater.id)?.zone !== DANGER_ZONE
           || this.zoneTriggers.get(prey.id)?.zone !== DANGER_ZONE)) continue
-        if (predator && (!prey.owner || !withinSharkBoundary(prey))) continue
+        if ((predator || mythic) && (!prey.owner || !withinSharkBoundary(prey))) continue
         if (prey.owner && (prey.boardState !== 2 || !prey.tracking)) continue
-        if (isShark(prey) && prey.shield > 0) continue
+        const preyIsShark = isShark(prey)
+        if (preyIsShark && prey.shield > 0) continue
         // Entry grace blocks PvP both ways. A collected shield protects its holder, who can still eat unshielded prey.
         if (prey.owner && (prey.tutorialProtected || eater.shield > 0 || prey.shield > 0 || prey.powerShield > 0)) continue
-        if (predator ? !this.sharkContact.canBite(this.time, eater, prey) : !fishInEatingContact(eater, prey)) continue
+        const touching = mythic ? mythicBodyContact(eater, prey, this.tick)
+          : predator ? this.sharkContact.canBite(this.time, eater, prey)
+          : prey.trail ? roamingCatchContact(eater, prey, this.tick) || prey.trail.matches(this.tick, eater, prey, this.sharkContact)
+          : fishInEatingContact(eater, prey)
+        if (!touching) continue
         this.fish.delete(prey.id)
         this.zoneTriggers.delete(prey.id)
         const live = this.fish.get(eater.id)!
-        live.mass += prey.mass
+        // The hunt's catch size and reward stay fixed even when a rider dies.
+        if (!mythic) live.mass += prey.mass
+        if (predator) live.mass = Math.min(live.mass, SHARK_RULES.maxValue)
         if (eater.owner) this.events.push({ type: 'growth', owner: eater.owner, mass: live.mass, checkpoint: true })
         if (!prey.owner) {
           live.tutorialProtected = false
@@ -247,13 +345,28 @@ export class Arena {
         // Player catches pay coins too, without adding a wild species to the Index.
         if (prey.owner && eater.owner) this.pickup(live, 2, prey.id, -1, prey.x, prey.z, prey.mass, prey.mass)
         if (prey.owner) this.events.push({ type: 'eaten', owner: prey.owner, eater: eater.owner,
-          eventId: this.session + ':eaten:' + prey.id, byShark: predator, mass: prey.mass })
+          eventId: this.session + ':eaten:' + prey.id, byShark: predator, byMythic: mythic, mass: prey.mass })
         if (prey.owner) this.events.push({ type: 'end', owner: prey.owner,
           reason: predator ? 'The Hammerhead Shark ate you. Your cash and discoveries are safe.'
+            : mythic ? 'You touched a larger Mythic fish. Your cash and discoveries are safe.'
             : 'A larger player fish ate you. Your discoveries are safe.' })
-        else this.pending.push({ at: this.time + (isShark(prey) ? 8 : npcRespawnSeconds(prey.species, areaAtPoint(this.anchors[prey.slot]))), slot: prey.slot, x: prey.x, z: prey.z })
+        else if (prey.slot === MYTHIC_SLOT) {
+          // Keep the window claimed after the fish is gone. Only the next timed event can refill it.
+          this.marlinId = undefined
+          this.mythicResult = { second: this.serverSecond, winner: eater.owner, species: prey.species }
+        } else {
+          const delay = preyIsShark ? SHARK_RULES.respawnSeconds
+            : npcRespawnSeconds(SPECIES[prey.species].rarity, areaAtPoint(this.anchors[prey.slot]))
+          this.pending.push({ at: this.respawnClock(preyIsShark) + delay, slot: prey.slot, x: prey.x, z: prey.z })
+        }
       }
     }
+    // Resolve rider contact at the current pose before the Mythic can escape.
+    const marlin = this.marlinId === undefined ? undefined : this.fish.get(this.marlinId)
+    if (marlin) swimMythic(dt, this.time, marlin, this.fish.mounts.values())
+    // Capture the final positions for this tick, as sent in snapshots.
+    marlin?.trail?.record(this.tick, marlin)
+    if (shark && this.fish.has(shark.id)) shark.trail?.record(this.tick, shark)
     for (const food of this.food) {
       if (food.respawnAt > 0 && food.respawnAt <= this.time) {
         const point = this.respawnPoint(food)
@@ -268,7 +381,7 @@ export class Arena {
 
   snapshot() {
     return {
-      tick: this.tick,
+      tick: this.tick, serverSecond: this.serverSecond, mythicResult: this.mythicResult,
       fish: Array.from(this.fish.values()).map(({ id, owner, species, skin, slot, x, z, yaw, mass, shield, powerShield, boost, motion, jumpTick, boardState, boardSlot }) =>
         ({ id, owner, species, skin, slot, x, z, yaw, mass, shield, powerShield, boost, motion: motion ?? 0, jumpTick: jumpTick ?? 0, boardState, boardSlot })),
       food: this.food.filter(f => f.respawnAt === 0).map(({ id, x, z }) => ({ id, x, z })),
@@ -303,17 +416,17 @@ export class Arena {
     for (const powerup of this.powerups.items) blockers.push({ x: powerup.x, z: powerup.z, clearance: 4 })
     const starter = npc ? ('slot' in previous && previous.slot === 0) : previous === this.food[0] || previous === this.food[1]
     const slot = npc && 'slot' in previous ? Number(previous.slot) : -1
-    const roamingShark = npc && slot >= 0 && this.anchors[slot]?.species === SHARK_SPECIES
+    const roaming = npc && slot >= 0 && (slot === MYTHIC_SLOT || this.anchors[slot]?.species === SHARK_SPECIES)
     const area = areaAtPoint(npc && slot >= 0 ? this.anchors[slot] : previous)
     const common = area === 0
     const allowed = (p: SpawnPoint): boolean => {
       const radius = Math.hypot(p.x - LAGOON_CENTER_X, p.z - LAGOON_CENTER_Z)
-      if (roamingShark) return insideLagoon(p.x, p.z, SHARK_WATER_MARGIN) && withinSharkBoundary(p, SHARK_WATER_MARGIN)
+      if (roaming) return insideLagoon(p.x, p.z, SHARK_WATER_MARGIN) && withinSharkBoundary(p, SHARK_WATER_MARGIN)
       return (npc || foodOutsideDock(p)) && (common ? radius < OCEAN_AREAS[0].outerRadius - 4
         : radius > OCEAN_AREAS[0].outerRadius + 4 && radius < stockedOceanRadius() - 4)
     }
     return (starter ? chooseDockSeaPoint(blockers, npc ? 12 : 14, npc ? 25 : 32, allowed) : undefined)
-      ?? chooseAreaRespawnPoint(roamingShark ? DANGER_ZONE : area, blockers, allowed)
+      ?? chooseAreaRespawnPoint(roaming ? DANGER_ZONE : area, blockers, allowed)
   }
 
   private powerupBlockers(): SpawnBlocker[] {
@@ -330,14 +443,44 @@ export class Arena {
     } })
   }
 
-  private spawnNpc(anchor: NpcAnchor): void {
-    const predator = isShark({ owner: '', species: anchor.species })
+  private respawnClock(shark: boolean): number {
+    // Five real minutes, independent of capped simulation steps and the preview's shifted Mythic clock.
+    return shark ? Date.now() / 1000 : this.time
+  }
+
+  private sharkSpawnMass(): number {
+    // Sample equipped mounts only when a spawn location is ready. A disconnected
+    // player's mount can linger briefly while their profile is being saved.
+    let largest = 0
+    for (const [owner, fish] of this.fish.mounts) {
+      if (this.onlinePlayers && !this.onlinePlayers.has(owner)) continue
+      largest = Math.max(largest, fish.mass)
+    }
+    return largest === 0 ? SHARK_RULES.startValue : Math.min(largest * SHARK_RULES.respawnMultiplier, SHARK_RULES.maxValue)
+  }
+
+  private spawnNpc(anchor: NpcAnchor): number {
+    const predator = anchor.species === SHARK_SPECIES
+    const roaming = predator || anchor.slot === MYTHIC_SLOT
+    // The original editor anchor owns the zone. Only the occupants change.
+    const original = this.anchors[anchor.slot]
+    const species = roaming ? original.species
+      : areaAtPoint(original) === DANGER_ZONE
+        ? rollDangerSpecies(this.serverSecond) : rollSafeSpecies(original.species, this.serverSecond)
+    const [min, max] = NPC_SIZE_RANGES[SPECIES[species].rarity]
+    const mass = predator ? this.sharkSpawnMass() : min + Math.floor(Math.random() * (max - min + 1))
     const point = { x: anchor.x, z: anchor.z }
-    if (predator) { this.sharkBrain.reset(); constrainSharkToWater(point) }
-    this.fish.set(this.nextId, { id: this.nextId++, owner: '', species: anchor.species, skin: 0, slot: anchor.slot,
-      x: point.x, z: point.z, yaw: anchor.yaw, mass: predator ? SPECIES[anchor.species].mass : npcGrowthMass(anchor.species, anchor, SPECIES[anchor.species].mass),
-      shield: predator ? SHARK_RULES.spawnProtection : 0, tracking: predator, tutorialProtected: false,
-      powerShield: 0, boost: 0, motion: 0, boardState: 2, boardSlot: -1, boardingUntil: 0 })
+    if (predator) this.sharkBrain.reset()
+    if (roaming) constrainSharkToWater(point)
+    const id = this.nextId++
+    const fish: Fish = { id, owner: '', species, skin: 0, slot: anchor.slot,
+      trail: roaming ? new RoamingContact() : undefined,
+      x: point.x, z: point.z, yaw: anchor.yaw, mass,
+      shield: predator ? SHARK_RULES.spawnProtection : 0, tracking: roaming, tutorialProtected: false,
+      powerShield: 0, boost: 0, motion: 0, boardState: 2, boardSlot: -1, boardingUntil: 0 }
+    this.fish.set(id, fish)
+    if (this.tick === 0) fish.trail?.record(0, fish)
+    return id
   }
 
 }

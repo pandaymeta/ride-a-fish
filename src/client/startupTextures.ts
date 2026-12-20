@@ -1,11 +1,18 @@
 import {
   AssetLoad, assetLoadLoadingStateSystem, engine, Entity, GltfContainer, GltfNodeModifiers, LoadingState, Transform
 } from '@dcl/sdk/ecs'
+import { FISH_ATLASES } from './fishPortraits'
+import { MYTHIC_RARITY_RAINBOW_TEXTURE, MYTHIC_RARITY_TEXT_TEXTURE } from './mythicRainbow'
 import { POWERUP_ICONS } from '../shared/powerups'
 
+export const MYTHIC_HUNT_BANNER = 'assets/Images/ui/mythic-hunt-banner.png'
+export const HUD_SYMBOLS = 'assets/Images/ui/ride-hud-symbols.png'
 export const COIN_TEXTURE = 'assets/Images/golden-coin.png'
-export const INDEX_ICON = 'assets/Images/ui/index-book-parchment.png'
+export const SHOP_FRAME = 'assets/Images/ui/fish-shop-stall.png'
+export const INDEX_ICON = 'assets/Images/ui/index-book-gold-hud.png'
 export const INDEX_BOOK = 'assets/Images/ui/book/parchment-book-uniform.png'
+export const INDEX_RARITY_DIAMOND = 'assets/Images/ui/book/rarity-diamond.png'
+export const MARLIN_CREST = 'assets/Images/ui/book/crown-marlin-crest.png'
 export const INDEX_TILE = 'assets/Images/ui/book/fish-tile-uniform.png'
 export const INDEX_SILHOUETTES = 'assets/Images/ui/book/fish-silhouettes-uniform.png'
 export const GUIDE_FRAME = 'assets/Images/ui/rean/dialogue-angular.png'
@@ -20,19 +27,13 @@ export const DISCOVERY_SUNRAY_TEXTURE = 'assets/Images/ui/fish-discovery-sunray.
 export const BOOST_SPLASH_TEXTURE = 'assets/Images/rounded-white-cyan-foam-v2.png'
 export const PICKUP_SPARKLE_TEXTURE = 'assets/Images/pickup-sparkle.png'
 export const SHIELD_CELL_TEXTURE = 'assets/Images/shield-cell-palette-v1.png'
-export const DISCOVERY_PORTRAITS = [
-  'assets/Images/ui/book/fish-07-uniform.png',
-  'assets/Images/ui/book/fish-17-uniform.png',
-  'assets/Images/ui/book/fish-06-uniform.png',
-  '',
-  'assets/Images/ui/book/fish-20-uniform.png'
-]
 
-const firstUseTextures = [COIN_TEXTURE, INDEX_ICON, FOOTPRINT_TEXTURE,
+const firstUseTextures = [COIN_TEXTURE, INDEX_ICON, HUD_SYMBOLS, FOOTPRINT_TEXTURE,
   SWIM_RIPPLES_TEXTURE, SWIM_SPRAY_TEXTURE, BOOST_SPLASH_TEXTURE, PICKUP_SPARKLE_TEXTURE]
-const priorityTextures = [...firstUseTextures, SHIELD_CELL_TEXTURE, DISCOVERY_SUNRAY_TEXTURE, ...DISCOVERY_PORTRAITS.filter(Boolean)]
-const backgroundTextures = [INDEX_BOOK, INDEX_TILE, INDEX_SILHOUETTES,
+const priorityTextures = [...firstUseTextures, SHIELD_CELL_TEXTURE, DISCOVERY_SUNRAY_TEXTURE, FISH_ATLASES[0]]
+const backgroundTextures = [INDEX_BOOK, SHOP_FRAME, INDEX_RARITY_DIAMOND, INDEX_TILE, INDEX_SILHOUETTES, MARLIN_CREST, ...FISH_ATLASES.slice(1),
   GUIDE_FRAME, GUIDE_NAMEPLATE, GUIDE_BUTTON, QUEST_FRAME, BOOST_TEXTURE, ...POWERUP_ICONS,
+  MYTHIC_HUNT_BANNER, MYTHIC_RARITY_RAINBOW_TEXTURE, MYTHIC_RARITY_TEXT_TEXTURE,
   'assets/Images/ui/book/stat-hook.png', 'assets/Images/ui/book/stat-ruler.png',
   'assets/Images/ui/book/stat-coin.png', 'assets/Images/ui/book/stat-clock.png']
 const loaded = new Set<string>()
@@ -47,6 +48,11 @@ export function waitingForTextures(): boolean {
 
 export function textureReady(path: string): boolean {
   return loaded.has(path)
+}
+
+// The resident set only grows. A newly ready texture replaces its UI fallback.
+export function textureRevision(): number {
+  return loaded.size
 }
 
 export function preloadStartupTextures(): void {

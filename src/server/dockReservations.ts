@@ -10,13 +10,14 @@ export class DockReservations {
   private cachedPopulation = -1
 
   constructor(private arena: Arena, private parkedMass: (owner: string) => number = () => 1,
-    private canReserve: (owner: string) => boolean = () => true) {}
+    private canReserve: (owner: string) => boolean = () => true,
+    private equippedMount: (owner: string) => number = () => 0) {}
 
   join(owner: string): void {
     if (!this.canReserve(owner) || this.arena.getMount(owner)) return
     this.refresh()
     const slot = this.chooseSlot()
-    if (slot === undefined || !this.arena.reserve(owner, slot, this.parkedMass(owner))) return
+    if (slot === undefined || !this.arena.reserve(owner, slot, this.parkedMass(owner), this.equippedMount(owner))) return
     // Reuse the occupancy cache during a burst of arrivals in the same tick.
     this.leases[slot]++
     this.cachedPopulation = this.arena.fish.size

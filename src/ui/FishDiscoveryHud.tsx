@@ -14,17 +14,18 @@ export interface State {
   iconSize: number
   iconLeft: number
   iconTop: number
+  nameFont: number
   nameWidth: number
   nameLeft: number
 }
 export const state: State = {
   hidden: true, opacity: 1, name: '<b>BLUE TANG</b>',
-  image: 'assets/Images/ui/book/fish-07-uniform.png',
+  image: 'assets/Images/ui/book/fish-atlas-1.png',
   rays: 'assets/Images/ui/fish-discovery-sunray.png',
   rayUvs: [0, 0, 0, 1, 1, 1, 1, 0],
   iconUvs: [0, 0, 0, 1, 1, 1, 1, 0],
   rarityColor: { r: .86, g: .9, b: .95, a: 1 },
-  iconSize: 212, iconLeft: 94, iconTop: 50, nameWidth: 250, nameLeft: 75
+  iconSize: 212, iconLeft: 94, iconTop: 50, nameFont: 30, nameWidth: 250, nameLeft: 75
 }
 
 /** @ui-component */
@@ -61,17 +62,17 @@ export function FishDiscoveryHud() {
       </UiEntity>
       <UiEntity uiTransform={{ width: state.nameWidth, height: 84, margin: { left: 16 },
         flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerFilter: 'none' }}>
-        <UiEntity uiTransform={{ width: 196, height: 32, borderRadius: 16,
+        <UiEntity uiTransform={{ width: 220, height: 32, borderRadius: 16,
           alignItems: 'center', justifyContent: 'center', pointerFilter: 'none' }}
           uiBackground={{ color: { r: .01, g: .018, b: .025, a: .96 } }}>
-          <Label value="<b>NEW SPECIE FOUND!</b>" font="sans-serif" fontSize={16} color={{ r: 1, g: .83, b: .16, a: 1 }}
+          <Label value="<b>NEW SPECIES FOUND!</b>" font="sans-serif" fontSize={16} color={{ r: 1, g: .83, b: .16, a: 1 }}
             textAlign="middle-center" textWrap="nowrap"
             uiTransform={{ width: '100%', height: 32, padding: { left: 10, right: 10 }, pointerFilter: 'none' }} />
         </UiEntity>
         <UiEntity uiTransform={{ width: '100%', height: 50, margin: { top: 2 }, borderRadius: 25,
           alignItems: 'center', justifyContent: 'center', pointerFilter: 'none' }}
           uiBackground={{ color: { r: .01, g: .018, b: .025, a: .96 } }}>
-          <Label value={`<uppercase>${state.name}</uppercase>`} font="sans-serif" fontSize={30} color={state.rarityColor}
+          <Label value={state.name} font="sans-serif" fontSize={state.nameFont} color={state.rarityColor}
             textAlign="middle-center" textWrap="nowrap"
             uiTransform={{ width: '100%', height: 50, padding: { left: 16, right: 16 }, pointerFilter: 'none' }} />
         </UiEntity>

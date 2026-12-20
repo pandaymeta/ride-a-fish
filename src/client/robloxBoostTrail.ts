@@ -12,22 +12,26 @@ const ROBLOX_BODY_HEIGHT = 1.85
 const FOAM_SURFACE_Y = SEA_Y + .06
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 
-export function foamAppearance(t: number, boosted = true) {
-  t = Math.max(0, Math.min(1, t))
+const FOAM_COLOR = { r: 2.2, g: 2.2, b: 2.2 }
+function foamSize(t: number, boosted: boolean): number {
   // Keep the small -> grow motion; retain larger foam toward the far end
   // and use opacity to fade it rather than shrinking it into tiny crumbs.
   const multiplier = boosted ? 1.6 : .9
-  const size = (t < .45 ? lerp(.28, .85, t / .45) : lerp(.85, .50, (t - .45) / .55)) * multiplier
-  const alpha = (1 - (t < .65 ? lerp(.08, .35, t / .65) : lerp(.35, 1, (t - .65) / .35)))
-  // Bright white highlights with clearly visible cyan shading in the sprite.
-  // Neutral emissive brightness keeps the cyan hue from shifting toward gray.
-  const color = { r: 2.2, g: 2.2, b: 2.2 }
-  return { size, alpha, color }
+  return (t < .45 ? lerp(.28, .85, t / .45) : lerp(.85, .50, (t - .45) / .55)) * multiplier
+}
+
+function foamAlpha(t: number): number {
+  return 1 - (t < .65 ? lerp(.08, .35, t / .65) : lerp(.35, 1, (t - .65) / .35))
+}
+
+export function foamAppearance(t: number, boosted = true) {
+  t = Math.max(0, Math.min(1, t))
+  return { size: foamSize(t, boosted), alpha: foamAlpha(t), color: FOAM_COLOR }
 }
 
 interface Foam {
   entity: Entity; age: number; lifetime: number; origin: Vector3; velocity: Vector3
-  unit: number; foamScale: number; shown: boolean; boosted: boolean; lateral: Vector3; splash: boolean
+  unit: number; foamScale: number; alpha: number; shown: boolean; boosted: boolean; lateral: Vector3; splash: boolean
 }
 
 export class RobloxBoostTrail {
@@ -47,7 +51,7 @@ export class RobloxBoostTrail {
     const sourceScale = Math.min(18, bodyGrowth)
     const foamScale = Math.sqrt(sourceScale)
     const unit = Math.max(.01, bodyHeight) / (ROBLOX_BODY_HEIGHT * bodyGrowth)
-    const headDiameter = foamAppearance(0, boosted).size * foamScale * unit
+    const headDiameter = foamSize(0, boosted) * foamScale * unit
     // Start under the rear of the body at the water surface.
     // Each sprite then rises with its original upward foam motion.
     const bodyBack = bodyHeight * .10
@@ -119,11 +123,13 @@ export class RobloxBoostTrail {
     this.particles.length = 0
   }
 
-  // Bind the pooled materials while hidden, before the first visible foam burst.
+  // Spread initial mesh and material binding over several frames. Only the
+  // first binding starts warmup. An early landing can still grow the pool on demand.
   prepare(): boolean {
-    if (this.particles.length) return false
-    for (let i = 0; i < MAX_PARTICLES; i++) this.createParticle(1, 1, false)
-    return true
+    if (this.particles.length >= MAX_PARTICLES) return false
+    const first = this.particles.length === 0
+    this.createParticle(1, 1, false)
+    return first
   }
 
   private createParticle(unit: number, foamScale: number, boosted: boolean): Foam {
@@ -134,14 +140,14 @@ export class RobloxBoostTrail {
     // Keep the reference silhouette, with unshadowed white foam shading.
     const texture = Material.Texture.Common({ src: BOOST_SPLASH_TEXTURE })
     Material.setPbrMaterial(entity, {
-      texture, emissiveTexture: texture, albedoColor: { r: 0, g: 0, b: 0, a: 0 },
-      emissiveColor: { r: 1, g: 1, b: 1 }, emissiveIntensity: 1,
+      texture, emissiveTexture: texture, albedoColor: { r: 0, g: 0, b: 0, a: foamAlpha(0) },
+      emissiveColor: FOAM_COLOR, emissiveIntensity: .9,
       metallic: 0, roughness: 1, specularIntensity: 0, directIntensity: 0,
       castShadows: false, transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND
     })
     VisibilityComponent.create(entity, { visible: false })
     const particle: Foam = { entity, age: 0, lifetime: 1, origin: Vector3.Zero(), velocity: Vector3.Zero(),
-      unit, foamScale, shown: false, boosted, lateral: Vector3.Zero(), splash: false }
+      unit, foamScale, alpha: foamAlpha(0), shown: false, boosted, lateral: Vector3.Zero(), splash: false }
     this.particles.push(particle)
     return particle
   }
@@ -182,8 +188,7 @@ export class RobloxBoostTrail {
     const ending = Math.max(0, Math.min(1, (progress - .45) / .45))
     const fan = particle.boosted ? .15 * beginning * beginning * (3 - 2 * beginning)
       + .85 * ending * ending * (3 - 2 * ending) : 0
-    const appearance = foamAppearance(progress, particle.boosted)
-    const diameter = appearance.size * particle.foamScale * particle.unit
+    const diameter = foamSize(progress, particle.boosted) * particle.foamScale * particle.unit
     const transform = Transform.getMutable(particle.entity)
     if (particle.splash) {
       // Earlier light splash arc, with a wider horizontal footprint.
@@ -196,11 +201,14 @@ export class RobloxBoostTrail {
         particle.origin.z + (particle.velocity.z * travel + particle.lateral.z) * fan)
     }
     transform.scale = Vector3.create(diameter, diameter, diameter)
+    // A mutable material resends the entire PBR component. Keep motion smooth,
+    // coalesce small opacity changes and always reset opacity when reusing a sprite.
+    const alpha = foamAlpha(progress)
+    if (alpha <= particle.alpha && particle.alpha - alpha < .065) return
     const material = Material.getMutable(particle.entity).material
-    if (material?.$case === 'pbr') {
-      material.pbr.albedoColor = { r: 0, g: 0, b: 0, a: appearance.alpha }
-      material.pbr.emissiveColor = appearance.color
-      material.pbr.emissiveIntensity = .9
+    if (material?.$case === 'pbr' && material.pbr.albedoColor) {
+      material.pbr.albedoColor.a = alpha
+      particle.alpha = alpha
     }
   }
 

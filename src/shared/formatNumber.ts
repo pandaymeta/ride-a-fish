@@ -1,19 +1,25 @@
-const UNITS = ['', 'K', 'M', 'B', 'T', 'Qd', 'Qn'] as const
-const SCALES = [1, 1e3, 1e6, 1e9, 1e12, 1e15, 1e18] as const
+const COIN_UNITS = [
+  [1e15, 'Q'], [1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']
+] as const
 
-// Presentation only: arithmetic, saves and prices keep their original values.
+// Only the small HUD counter uses suffixes. Never show a player as having
+// reached a purchase threshold before they have earned the full amount.
+export function formatHudCoins(value: number): string {
+  if (!Number.isFinite(value) || value < 100_000) return formatGameNumber(value)
+  for (const [unit, suffix] of COIN_UNITS) {
+    if (value >= unit) return Math.floor(value / (unit / 100)) / 100 + suffix
+  }
+  return formatGameNumber(value)
+}
+
+// Keep the same thousands separator on every client, independent of locale.
 export function formatGameNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0'
-  if (value < 1000) return String(Math.floor(value))
-  let unit = 1
-  while (unit < SCALES.length - 1 && value >= SCALES[unit + 1]) unit++
-  let rounded = Math.round(value / SCALES[unit] * 100) / 100
-  // A rounded 999.995 K becomes 1.00 M, never a four-digit 1000.00 K.
-  if (rounded >= 1000 && unit < SCALES.length - 1) {
-    unit++
-    rounded = Math.round(value / SCALES[unit] * 100) / 100
+  let digits = String(Math.floor(value))
+  if (value < 1000) return digits
+  if (value >= 1e21) {
+    const [mantissa, exponent] = digits.split('e+')
+    digits = mantissa.replace('.', '').padEnd(Number(exponent) + 1, '0')
   }
-  // Beyond the requested units, keep a short truthful value rather than clipping it.
-  if (rounded >= 1000) return value.toExponential(2)
-  return rounded.toFixed(2) + ' ' + UNITS[unit]
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }

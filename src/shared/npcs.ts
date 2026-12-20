@@ -1,15 +1,15 @@
 import { engine, Transform } from '@dcl/sdk/ecs'
+import { COLLECTIBLE_SPECIES } from './config'
 
-export const NPC_SLOTS = [
-  ...Array.from({ length: 5 }, (_, i) => ({ name: 'NPC Blue Tang ' + String(i + 1).padStart(2, '0'), species: 0 })),
-  ...Array.from({ length: 2 }, (_, i) => ({ name: 'NPC Reef Angelfish ' + String(i + 1).padStart(2, '0'), species: 1 })),
-  { name: 'NPC Red Reef Fish 01', species: 2 },
-  { name: 'NPC Hammerhead Shark 01', species: 4 },
-  // Append slots so the original tutorial and shark slot indices remain stable.
-  ...Array.from({ length: 14 }, (_, i) => ({ name: 'NPC Blue Tang ' + String(i + 6).padStart(2, '0'), species: 0 })),
-  ...Array.from({ length: 15 }, (_, i) => ({ name: 'NPC Reef Angelfish ' + String(i + 3).padStart(2, '0'), species: 1 })),
-  ...Array.from({ length: 3 }, (_, i) => ({ name: 'NPC Red Reef Fish ' + String(i + 2).padStart(2, '0'), species: 2 }))
-]
+// Build once. The editor entity suffix counts copies of that species, while the
+// slot stays stable for snapshots, tutorial targets and respawns.
+export const NPC_SLOTS: { name: string; species: number }[] = []
+for (const fish of COLLECTIBLE_SPECIES) {
+  fish.slots.forEach((slot, copy) => {
+    if (NPC_SLOTS[slot]) throw new Error('Duplicate NPC slot ' + slot)
+    NPC_SLOTS[slot] = { name: 'NPC ' + fish.name + ' ' + String(copy + 1).padStart(2, '0'), species: fish.index }
+  })
+}
 
 export interface NpcAnchor { slot: number; species: number; x: number; z: number; yaw: number }
 

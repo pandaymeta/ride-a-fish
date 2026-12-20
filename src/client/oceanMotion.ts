@@ -1,4 +1,5 @@
-import { engine, Entity, Tween, TweenLoop, TweenSequence, TweenState, TweenStateStatus } from '@dcl/sdk/ecs'
+import { engine, Entity, Transform, Tween, TweenLoop, TweenSequence, TweenState, TweenStateStatus, VisibilityComponent } from '@dcl/sdk/ecs'
+import { getPlatform } from '@dcl/sdk/platform'
 
 type Motion = NonNullable<Parameters<typeof Tween.createOrReplace>[1]>
 interface Loop { entity: Entity; steps: Motion[]; index: number; active: boolean }
@@ -14,20 +15,50 @@ function reverse(motion: Motion): Motion {
   return result
 }
 
-// Preserve the authored five-layer motion using plain tweens on both clients.
-// Mobile does not implement the sequence component, including empty yoyo loops.
+// Leave the authored motion alone if a visible comparison surface or another child uses it.
+function pauseUnusedOceanBranch(index: number, skipped: Set<Entity>): void {
+  const [layer, turn, swell, surface] = ['Layer', 'Turn', 'Swell', 'Surface']
+    .map(part => engine.getEntityOrNullByName('Reference Ocean ' + part + ' ' + index))
+  if (layer === null || turn === null || swell === null || surface === null ||
+      VisibilityComponent.getOrNull(surface)?.visible !== false) return
+  if (Transform.getOrNull(turn)?.parent !== layer || Transform.getOrNull(swell)?.parent !== turn ||
+      Transform.getOrNull(surface)?.parent !== swell) return
+  for (const [entity, transform] of engine.getEntitiesWith(Transform)) {
+    if ((transform.parent === layer && entity !== turn) || (transform.parent === turn && entity !== swell) ||
+        (transform.parent === swell && entity !== surface) || transform.parent === surface) return
+  }
+  for (const entity of [layer, turn, swell]) {
+    if (TweenSequence.has(entity)) TweenSequence.deleteFrom(entity)
+    if (Tween.has(entity)) Tween.getMutable(entity).playing = false
+    skipped.add(entity)
+  }
+}
+
+// Keep the working plain-tween loop for all visible ocean layers.
 export function startOceanMotion(): void {
   const pending: string[] = []
   for (let i = 1; i <= 5; i++) pending.push(`Reference Ocean Layer ${i}`, `Reference Ocean Swell ${i}`)
   const loops: Loop[] = []
+  let checkedPlatform = false
+  const skipped = new Set<Entity>()
   let retry = 0
   engine.addSystem(dt => {
+    if (!checkedPlatform) {
+      const platform = getPlatform()
+      checkedPlatform = platform !== null
+      if (platform === 'mobile') {
+        pauseUnusedOceanBranch(4, skipped)
+        pauseUnusedOceanBranch(5, skipped)
+        for (let i = loops.length - 1; i >= 0; i--) if (skipped.has(loops[i].entity)) loops.splice(i, 1)
+      }
+    }
     retry -= dt
     if (pending.length && retry <= 0) {
       retry = 0.25
       for (let i = pending.length - 1; i >= 0; i--) {
         const entity = engine.getEntityOrNullByName(pending[i])
         if (entity === null) continue
+        if (skipped.has(entity)) { pending.splice(i, 1); continue }
         const authored = Tween.getOrNull(entity)
         const sequence = TweenSequence.getOrNull(entity)
         if (!authored || !sequence) continue

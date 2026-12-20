@@ -3,16 +3,15 @@ import { AvatarAttach, AvatarAnchorPointType, AvatarNametag, Billboard, Billboar
   engine, Entity, Font, PlayerIdentityData, TextShape, Transform, VisibilityComponent } from '@dcl/sdk/ecs'
 import { Color3, Color4, Vector3 } from '@dcl/sdk/math'
 import { getPlatform } from '@dcl/sdk/platform'
-import { getPlayer } from '@dcl/sdk/src/players'
 import { FishState } from '../shared/messages'
 
 const LARGER = Color3.create(1, 0.22, 0.2)
 const SMALLER_OR_EQUAL = Color3.create(0.3, 1, 0.45)
 const DANGER_NUMBER_TEXT = Color3.White()
 const SAFE_NUMBER_TEXT = Color3.Black()
-export const NPC_NUMBER_DISTANCE = 40
+export const NPC_NUMBER_DISTANCE = 60
 const PLAYER_NUMBER_DISTANCE = 100
-const FADE_DISTANCE = 15
+export const FADE_DISTANCE = 15
 export const NUMBER_UPDATE_INTERVAL = 0.1
 
 export function fishNumberColor(mass: number, myMass: number): Color3 {
@@ -25,20 +24,24 @@ export function fishNumberTextColor(frameColor: Color3): Color3 {
 
 export function createFishNumber(label: Entity): void {
   // A stronger black edge makes the bold serif digits readable over moving water.
-  TextShape.create(label, { text: '', fontSize: 10, font: Font.F_SERIF, width: 5, height: 2,
+  TextShape.create(label, { text: '', fontSize: 10, font: Font.F_SERIF, width: 10, height: 2,
     fontAutoSize: false, textWrapping: false, outlineWidth: 0.2, outlineColor: Color3.Black() })
   Billboard.create(label, { billboardMode: BillboardMode.BM_ALL })
 }
 
 // Keep a readable angular size as the camera zooms or the target moves away.
 // A hard range limit and a short fade prevent the whole arena becoming covered in labels.
+export function fishNumberSize(cameraDistance: number): number {
+  return Math.max(0.1, Math.min(2.75, cameraDistance * 0.0275))
+}
+
 export function updateFishNumber(label: Entity, mass: number, myMass: number,
   cameraDistance: number, playerDistance: number, maxDistance: number, parentScale = 1): number {
   const visible = playerDistance < maxDistance
   if (VisibilityComponent.getOrNull(label)?.visible !== visible) {
     VisibilityComponent.createOrReplace(label, { visible })
   }
-  const size = Math.max(0.1, Math.min(2.75, cameraDistance * 0.0275))
+  const size = fishNumberSize(cameraDistance)
   if (!visible) return size
   const alpha = Math.min(1, (maxDistance - playerDistance) / FADE_DISTANCE)
   const color = fishNumberColor(mass, myMass)
@@ -52,8 +55,9 @@ export function updateFishNumber(label: Entity, mass: number, myMass: number,
     text.textColor = Color4.create(color.r, color.g, color.b, alpha)
   }
   const scale = size / parentScale
-  const transform = Transform.getMutable(label)
-  if (Math.abs(transform.scale.x - scale) > 0.005) transform.scale = Vector3.create(scale, scale, scale)
+  if (Math.abs(Transform.get(label).scale.x - scale) > 0.005) {
+    Transform.getMutable(label).scale = Vector3.create(scale, scale, scale)
+  }
   return size
 }
 
@@ -77,7 +81,7 @@ export class PlayerFishNumbers {
     if (!local || (!nativePlate && !camera)) return
     const byOwner = new Map(fish.filter(state => !!state.owner && state.boardState === 2)
       .map(state => [state.owner.toLowerCase(), state]))
-    const localAddress = getPlayer()?.userId.toLowerCase()
+    const localAddress = PlayerIdentityData.getOrNull(engine.PlayerEntity)?.address.toLowerCase()
     const players: { entity: Entity; address: string }[] = []
     if (localAddress) players.push({ entity: engine.PlayerEntity, address: localAddress })
     // Collect before component mutations, resolving current entity IDs every pass.
@@ -128,7 +132,8 @@ export class PlayerFishNumbers {
         Vector3.create(position.x, position.y + 1.5, position.z))
       const size = updateFishNumber(view.label, state.mass, myMass, cameraDistance, distance, PLAYER_NUMBER_DISTANCE)
       // Compact spacing above the nametag anchor; no standing-height offset.
-      Transform.getMutable(view.label).position.y = 0.12 + size * 0.35
+      const y = 0.12 + size * 0.35
+      if (Math.abs(Transform.get(view.label).position.y - y) > 0.0001) Transform.getMutable(view.label).position.y = y
     }
     for (const [address, view] of this.labels) {
       if (present.has(address)) continue

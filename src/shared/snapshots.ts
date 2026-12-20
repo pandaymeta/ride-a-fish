@@ -1,16 +1,65 @@
 import type { ArenaSnapshot, FishState, SnapshotPart } from './messages'
+import { isShark } from './shark'
+import { isWildMythic } from './mythic'
+import { ARENA_TICK_SECONDS } from './fishJump'
 
-// Bound each message below the SDK's 12 KiB transport limit. This is a packet
-// budget, not a player limit; larger populations use additional parts.
-export const SNAPSHOT_FISH_PER_PART = 64
+export const FULL_SNAPSHOT_INTERVAL_TICKS = Math.round(1 / ARENA_TICK_SECONDS)
+
+// Keep the serialized part under 12 KiB even with 82 rider addresses and the pickup lists.
+export const SNAPSHOT_FISH_PER_PART = 82
 
 export function splitSnapshot<F extends FishState>(snapshot: Omit<ArenaSnapshot, 'fish'> & { fish: F[] }) {
   const total = Math.max(1, Math.ceil(snapshot.fish.length / SNAPSHOT_FISH_PER_PART))
   return Array.from({ length: total }, (_, index) => ({
-    runId: snapshot.runId, tick: snapshot.tick, index, total,
+    runId: snapshot.runId, tick: snapshot.tick, serverSecond: snapshot.serverSecond, index, total,
     fish: snapshot.fish.slice(index * SNAPSHOT_FISH_PER_PART, (index + 1) * SNAPSHOT_FISH_PER_PART),
-    food: index === 0 ? snapshot.food : [], powerups: index === 0 ? snapshot.powerups ?? [] : []
+    food: index === 0 ? snapshot.food : [], powerups: index === 0 ? snapshot.powerups ?? [] : [],
+    mythicResult: index === 0 ? snapshot.mythicResult : undefined
   }))
+}
+
+type SwimmerUpdate = Pick<ArenaSnapshot, 'runId' | 'tick' | 'serverSecond' | 'fish' | 'mythicResult'> & { baseTick: number }
+
+function swimmer(fish: FishState): boolean {
+  return !!fish.owner || isShark(fish) || isWildMythic(fish)
+}
+
+// Food and power-ups get a new ID on respawn. Send a full frame on world
+// changes and at least once a second so joins and packet loss self-heal.
+function sameItems(a: { id: number }[] = [], b: { id: number }[] = []): boolean {
+  return a.length === b.length && a.every((item, i) => item.id === b[i].id)
+}
+
+export function swimmerUpdate<F extends FishState>(base: ArenaSnapshot, next: Omit<ArenaSnapshot, 'fish'> & { fish: F[] }) {
+  if (base.runId !== next.runId || base.fish.length !== next.fish.length || !sameItems(base.food, next.food)
+    || !sameItems(base.powerups, next.powerups)) return
+  const fish: F[] = []
+  for (let i = 0; i < next.fish.length; i++) {
+    const prev = base.fish[i], current = next.fish[i]
+    if (current.id !== prev.id) return
+    if (swimmer(current)) fish.push(current)
+    else if (current.x !== prev.x || current.z !== prev.z || current.yaw !== prev.yaw
+      || current.mass !== prev.mass || current.shield !== prev.shield || current.species !== prev.species) return
+  }
+  return { runId: next.runId, tick: next.tick, baseTick: base.tick, serverSecond: next.serverSecond,
+    fish, mythicResult: next.mythicResult }
+}
+
+// Each update contains every swimmer, independent of intervening updates.
+// Never apply one across a restart, a missing world change, or a different roster.
+export function mergeSwimmers(previous: ArenaSnapshot, update: SwimmerUpdate): ArenaSnapshot | undefined {
+  if (update.runId !== previous.runId || update.tick <= previous.tick || previous.tick < update.baseTick) return
+  const fish = previous.fish.slice()
+  let n = 0
+  for (let i = 0; i < fish.length; i++) {
+    if (!swimmer(fish[i])) continue
+    const current = update.fish[n++]
+    if (!current || current.id !== fish[i].id) return
+    fish[i] = current
+  }
+  if (n !== update.fish.length) return
+  return { runId: previous.runId, tick: update.tick, serverSecond: update.serverSecond, mythicResult: update.mythicResult,
+    fish, food: previous.food, powerups: previous.powerups }
 }
 
 // Apply only a complete frame. A missing/delayed packet must never look like
@@ -34,11 +83,15 @@ export class SnapshotAssembler {
     frame.parts.set(part.index, part)
     if (frame.parts.size !== frame.total) return
     this.frames.delete(key)
-    const snapshot: ArenaSnapshot = { runId: part.runId, tick: part.tick, fish: [], food: [], powerups: [] }
+    const snapshot: ArenaSnapshot = { runId: part.runId, tick: part.tick, serverSecond: part.serverSecond, fish: [], food: [], powerups: [] }
     for (let index = 0; index < frame.total; index++) {
       const data = frame.parts.get(index)!
       snapshot.fish.push(...data.fish)
-      if (index === 0) { snapshot.food = data.food; snapshot.powerups = data.powerups ?? [] }
+      if (index === 0) {
+        snapshot.food = data.food
+        snapshot.powerups = data.powerups ?? []
+        snapshot.mythicResult = data.mythicResult
+      }
     }
     return snapshot
   }

@@ -1,3 +1,4 @@
+import { clamp } from './config'
 import { constrainToLagoon, LAGOON_CENTER_X, LAGOON_CENTER_Z, LAGOON_RADIUS } from './lagoon'
 import { OCEAN_AREAS } from './oceanAreas'
 
@@ -53,4 +54,24 @@ export function routeWithinSharkWaters(from: Point, target: Point, side = 0): Po
   const angle = start + direction * .2
   const radius = Math.min(sharkRoamRadius() - SHARK_WATER_MARGIN, inner + 2)
   return { x: LAGOON_CENTER_X + Math.cos(angle) * radius, z: LAGOON_CENTER_Z + Math.sin(angle) * radius }
+}
+
+export const MYTHIC_TURN_RATE = 3.2
+const LOOK_AHEAD = 11
+
+// Steer along the two edges of the Danger Zone before hitting them. Keep
+// the current turn direction when the escape route points straight at a wall.
+export function openHeading(fish: { x: number; z: number; yaw: number }, desired: number): number {
+  const x = fish.x - LAGOON_CENTER_X, z = fish.z - LAGOON_CENTER_Z
+  const radius = Math.hypot(x, z)
+  const outward = Math.atan2(x, z)
+  const radial = Math.cos(desired - outward)
+  const inner = sharkInnerRadius(SHARK_WATER_MARGIN)
+  const outer = sharkRoamRadius() - SHARK_WATER_MARGIN
+  const allowed = clamp(radial, Math.max(-1, (inner + 2 - radius) / LOOK_AHEAD),
+    Math.min(1, (outer - 2 - radius) / LOOK_AHEAD))
+  if (allowed === radial) return desired
+  const side = Math.sin(desired - outward)
+  const turn = Math.abs(side) < .3 ? Math.sin(fish.yaw - outward) : side
+  return outward + (turn < 0 ? -1 : 1) * Math.acos(allowed)
 }

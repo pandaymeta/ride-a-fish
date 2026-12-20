@@ -11,6 +11,7 @@ import { ArenaView } from './view'
 import { playBoardingWalk, playRiderSittingPose, RIDER_SITTING_ANIMATION } from './riderPose'
 import type { DockLanding } from '../shared/dockSurfaces'
 import { landAtLobby } from './lobbyLanding'
+import { mobileRideCameraTarget } from './mobileCameraControls'
 
 const BRIDGE_COLLIDER_MODELS = new Set([
   'Wooden_Bridge_01A_Module_1.glb',
@@ -45,6 +46,7 @@ export class FishForm {
   private sittingPoseRetryAt = 0
   private sittingPoseRequestedAt = 0
   private sittingLifecycleReported = false
+  private mobileRiderWasAirborne = false
   private previousInput: ReturnType<typeof InputModifier.getOrNull> = null
   private previousLocomotion: ReturnType<typeof AvatarLocomotionSettings.getOrNull> = null
 
@@ -59,9 +61,8 @@ export class FishForm {
       if (!this.keepSitting || !command) return
       const started = (command.state ?? EmoteState.ES_STARTED) === EmoteState.ES_STARTED
       const isSceneEmote = command.emoteUrn.startsWith('urn:decentraland:off-chain:scene-emote:')
-      // Interrupted Android events retain the sitting URN but clear the loop flag.
       const sitting = command.emoteUrn.toLowerCase() === RIDER_SITTING_ANIMATION.toLowerCase() || (isSceneEmote
-        && !!this.sittingPoseHash && command.emoteUrn.endsWith(`-${this.sittingPoseHash}-true`))
+        && !!this.sittingPoseHash && ['true', 'false'].some(loop => command.emoteUrn.endsWith(`-${this.sittingPoseHash}-${loop}`)))
       if (sitting && command.state !== undefined) this.sittingLifecycleReported = true
       if (sitting || started) this.needsSittingPose = !sitting || !started
     })
@@ -106,7 +107,10 @@ export class FishForm {
       if (first?.success === false) throw new Error('The boarding step was interrupted.')
       if (operation !== this.operation) return false
       this.ignoreDockCollision()
-      this.transition = movePlayerTo({ newRelativePosition: seat, duration: 0.5, avatarTarget: facing })
+      // Aim down as the avatar lands on the seat. Pass both targets so the
+      // native camera can pitch without changing the rider's heading.
+      const cameraTarget = isMobile() ? mobileRideCameraTarget(seat, facing) : undefined
+      this.transition = movePlayerTo({ newRelativePosition: seat, duration: 0.5, avatarTarget: facing, cameraTarget })
       const landed = await this.transition as { success?: boolean }
       if (landed?.success === false) throw new Error('The boarding landing was interrupted.')
       await stopEmote({})
@@ -117,6 +121,7 @@ export class FishForm {
       AvatarLocomotionSettings.createOrReplace(engine.PlayerEntity, RIDER_LOCOMOTION)
       InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard(RIDER_INPUT_LOCK) })
       this.keepSitting = true
+      this.mobileRiderWasAirborne = false
       this.needsSittingPose = false
       this.sittingPoseRetryAt = 0
       this.transition = this.requestSittingPose()
@@ -145,13 +150,22 @@ export class FishForm {
     }
   }
 
-  updateRiderPose(): void {
+  updateRiderPose(steeringEnabled: boolean): void {
     if (!this.keepSitting) return
-    this.enforceRiderControls()
+    this.enforceRiderControls(steeringEnabled)
+    const mobile = isMobile()
+    if (mobile) {
+      const airborne = this.view.localFishAirborne
+      if (this.mobileRiderWasAirborne && !airborne) {
+        this.needsSittingPose = true
+        this.sittingPoseRetryAt = 0
+      }
+      this.mobileRiderWasAirborne = airborne
+    }
     if (this.sittingPoseRequest || !this.view.localRiderSeated) return
     const now = Date.now()
     // Older mobile clients do not report when locomotion cancels a scene emote.
-    const legacyRefresh = isMobile() && !this.sittingLifecycleReported
+    const legacyRefresh = mobile && !this.sittingLifecycleReported
       && now - this.sittingPoseRequestedAt >= LEGACY_MOBILE_POSE_REFRESH_MS
     if (!this.needsSittingPose && !legacyRefresh) return
     if (now < this.sittingPoseRetryAt) return
@@ -169,15 +183,22 @@ export class FishForm {
     return this.sittingPoseRequest
   }
 
-  private enforceRiderControls(): void {
-    const mode = InputModifier.getOrNull(engine.PlayerEntity)?.mode
-    if (mode?.$case !== 'standard'
-      || RIDER_INPUT_KEYS.some(key => !mode.standard[key])) {
-      InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard(RIDER_INPUT_LOCK) })
-    }
+  private enforceRiderControls(steeringEnabled: boolean): void {
+    // Mobile Explorer can use the stick to turn the seated avatar while the
+    // individual movement flags and zero speeds leave translation to the fish.
+    const allowFacing = isMobile() && this.phase === 'fish' && steeringEnabled
+      && this.view.localRiderSeated && !this.view.awaitingMovementRelease
+    const disableAll = !allowFacing
     const locomotion = AvatarLocomotionSettings.getOrNull(engine.PlayerEntity)
     if (!locomotion || RIDER_LOCOMOTION_KEYS.some(key => locomotion[key] !== 0)) {
       AvatarLocomotionSettings.createOrReplace(engine.PlayerEntity, RIDER_LOCOMOTION)
+    }
+    const mode = InputModifier.getOrNull(engine.PlayerEntity)?.mode
+    if (mode?.$case !== 'standard' || (mode.standard.disableAll ?? false) !== disableAll
+      || RIDER_INPUT_KEYS.some(key => key !== 'disableAll' && !mode.standard[key])) {
+      InputModifier.createOrReplace(engine.PlayerEntity, {
+        mode: InputModifier.Mode.Standard({ ...RIDER_INPUT_LOCK, disableAll })
+      })
     }
   }
 

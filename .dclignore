@@ -67,3 +67,23 @@ cursorignore
 
 # Original clownfish retained locally; the smooth-surface version is used in-game.
 assets/Models/KOFTE/Fish_05.glb
+
+# Superseded individual portraits. The index, discovery and pickup effects share three sheets.
+assets/Images/ui/book/fish-06-uniform.png
+assets/Images/ui/book/fish-07-uniform.png
+assets/Images/ui/book/fish-17-uniform.png
+assets/Images/ui/book/fish-20-uniform.png
+assets/Images/KOFTE/Fish_05-card.png
+assets/Images/KOFTE/Fish_06-card.png
+assets/Images/KOFTE/Fish_07-card.png
+assets/Images/KOFTE/Fish_17-card.png
+assets/Images/KOFTE/Fish_20-card.png
+
+# Original Fish Shop kept for editing. The scene uses the version with separate lettering.
+assets/Models/Fish-Shop.glb
+# Superseded shop frame. The shop uses fish-shop-stall.png.
+assets/Images/ui/fish-shop.png
+# Legacy FishIndexCard artwork. Only the book grid is used at runtime.
+assets/Images/ui/index-card-frames.png
+# The HUD now uses the gold Index book.
+assets/Images/ui/index-book-parchment.png

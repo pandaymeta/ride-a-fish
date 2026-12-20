@@ -91,7 +91,6 @@ export class FishWaterEffects {
     const range = this.near ? 70 : 60
     this.near = allowed && !!camera && Vector3.distanceSquared(camera, position) < range * range
     if (!this.near || teleported) {
-      this.boostTrail.clear()
       this.wakeTime = 0
       this.splashTime = 0
       this.setVisible(false)
@@ -123,8 +122,10 @@ export class FishWaterEffects {
     else this.boostTrail.clear()
     const mode = foamTrailActive ? 3 : this.wakeTime > 0 ? fast ? 2 : 1 : 0
     const size = Math.min(1.6, Math.max(0.35, bodyHeight * 0.8)) * (mode === 2 ? 0.4 : 1)
-    if (mode !== this.mode || Math.abs(size - this.size) > 0.025) this.configure(mode, size)
+    if (mode !== this.mode || (!foamTrailActive && Math.abs(size - this.size) > 0.025)) this.configure(mode, size)
     this.setVisible(true)
+    // The sprite wake already has its world pose. Leave the stopped fallback emitters alone.
+    if (foamTrailActive) return
     // Fish pitch/roll follows the swell; surface ripples remain flat on the sea.
     const rotation = Quaternion.fromEulerDegrees(0, Math.atan2(forward.x, forward.z) * 180 / Math.PI, 0)
     const ring = Transform.getMutable(this.rings)

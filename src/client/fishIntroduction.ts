@@ -113,6 +113,7 @@ export class FishIntroduction {
     this.updateLabel(mine)
     VisibilityComponent.getMutable(this.label).visible = true
     this.camera.focusPoint(position, target, p)
+    state.name = '<b>' + PLAYER_SKINS[mine.skin].name.toUpperCase() + '</b>'
     state.visible = true
     this.paint()
     console.log('[TUTORIAL] Dock fish introduction opened:', mine.id)
@@ -173,7 +174,8 @@ export class FishIntroduction {
     const pulse = (Math.cos((this.clock - this.numberStartedAt) * Math.PI * 2 / 1.8) + 1) * .5
     const scale = .105 + .025 * pulse
     transform.scale = Vector3.create(scale, scale, scale)
-    const value = '<b>' + formatGameNumber(mine.mass) + '</b>'
+    const number = formatGameNumber(mine.mass)
+    const value = '<b>' + number + '</b>'
     if (TextShape.get(this.label).text !== value) TextShape.getMutable(this.label).text = value
     if (this.numberFrame === undefined) {
       this.numberFrame = engine.addEntity()
@@ -187,7 +189,7 @@ export class FishIntroduction {
         } } }
       }] })
     }
-    const digits = Math.max(1, Math.min(12, Array.from(formatGameNumber(mine.mass)).length))
+    const digits = Math.min(12, number.length)
     if (digits !== this.numberDigits) {
       this.numberDigits = digits
       Animator.createOrReplace(this.numberFrame, { states: [{ clip: 'Width' + digits,
