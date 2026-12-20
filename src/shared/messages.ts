@@ -86,7 +86,8 @@ export const room = registerMessages({
   riderPosition: Schemas.Map({
     x: Schemas.Float, y: Schemas.Float, z: Schemas.Float, seenTick: Schemas.Optional(Schemas.Int),
     powerup: Schemas.Optional(Schemas.Map({ runId: Schemas.String, eater: Schemas.Int, target: Schemas.Int }))
-  })
+  }),
+  sharkChase: Schemas.Map({ runId: Schemas.String, fishId: Schemas.Int, tick: Schemas.Int })
 })
 
 export interface FishState {

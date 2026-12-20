@@ -56,6 +56,7 @@ class FishPopulation extends Map<number, Fish> {
 }
 export type ArenaEvent =
   | PowerupEvent
+  | { type: 'sharkChase'; owner: string; fishId: number }
   | { type: 'catch'; owner: string; species: number; mass: number }
   | { type: 'end'; owner: string; reason: string }
   | { type: 'eaten'; owner: string; eater: string; eventId: string; byShark: boolean; byMythic: boolean; mass: number }
@@ -68,7 +69,9 @@ export class Arena {
   readonly food: Food[] = []
   readonly events: ArenaEvent[] = []
   readonly powerups = new ArenaPowerups(() => this.powerupBlockers())
-  private sharkBrain = new SharkBrain()
+  private sharkBrain = new SharkBrain(rider => {
+    this.events.push({ type: 'sharkChase', owner: rider.owner, fishId: rider.id })
+  })
   private sharkContact = new SharkContact()
   private readonly zoneTriggers = new Map<number, OceanZoneTrigger>()
   private nextId = 1
@@ -456,7 +459,11 @@ export class Arena {
       if (this.onlinePlayers && !this.onlinePlayers.has(owner)) continue
       largest = Math.max(largest, fish.mass)
     }
-    return largest === 0 ? SHARK_RULES.startValue : Math.min(largest * SHARK_RULES.respawnMultiplier, SHARK_RULES.maxValue)
+    const { startValue, maxValue, respawnMultiplier } = SHARK_RULES
+    if (largest === 0) return startValue
+    // Vary the reward once a player can eat even a maximum-size shark.
+    if (largest > maxValue) return startValue + Math.floor(Math.random() * (maxValue - startValue + 1))
+    return Math.min(largest * respawnMultiplier, maxValue)
   }
 
   private spawnNpc(anchor: NpcAnchor): number {

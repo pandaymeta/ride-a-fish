@@ -423,6 +423,13 @@ export function startServer(localPreview = false): void {
     while (accumulated >= 0.05) { arena.step(0.05); accumulated -= 0.05 }
     let swimmerCaught = false
     for (const event of arena.events.splice(0)) {
+      if (event.type === 'sharkChase') {
+        // A bite, shield or docking can resolve in the same batch of arena steps.
+        const rider = arena.getMount(event.owner)
+        if (rider?.id === event.fishId && rider.boardState === 2 && rider.tracking && rider.shield <= 0 && rider.powerShield <= 0) {
+          void room.send('sharkChase', { runId, fishId: event.fishId, tick: arena.tick }, { to: [event.owner] })
+        }
+      }
       if (event.type === 'parked') {
         store.park(event.owner, event.mass, event.skin)
         lesson(event.owner, TUTORIAL_DOCK)

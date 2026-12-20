@@ -27,7 +27,7 @@ export class FishShop {
   private counter?: Vector3
   private runId = ''
   private sequence = 0
-  private pending?: { request: number; revision: number; deadline: number }
+  private pending?: { request: number; revision: number; deadline: number; skin: number; buy: boolean }
   private errorUntil = 0
   private error = ''
   profile?: PlayerProfile
@@ -57,13 +57,15 @@ export class FishShop {
       this.pending = undefined
       this.close()
     }
-    if (this.pending && profile && profile.mountRevision > this.pending.revision) {
-      this.pending = undefined
-      playGameSound('ui')
-    }
     if (this.pending && Date.now() > this.pending.deadline) {
       this.pending = undefined
       this.showError('Check your fish and try again.')
+    } else if (this.pending && profile && profile.mountRevision > this.pending.revision) {
+      const { skin, buy } = this.pending
+      this.pending = undefined
+      if (buy && profile.mountSizes[skin] > 0) playGameSound('shopPurchase')
+      else if (!buy && profile.equippedMount === skin) playGameSound('ui')
+      else this.showError(ERRORS.stale)
     }
     this.profile = position && profile && !profile.revivalPending && atPort(position) ? profile : undefined
     // A wider release radius prevents small corrections near the boundary from toggling the prompt.
@@ -138,7 +140,7 @@ export class FishShop {
     this.errorUntil = 0
     this.confirming = false
     const request = ++this.sequence
-    this.pending = { request, revision: p.mountRevision, deadline: Date.now() + 5000 }
+    this.pending = { request, revision: p.mountRevision, deadline: Date.now() + 5000, skin, buy }
     void room.send('mountAction', { request, skin, buy, revision: p.mountRevision, runId: this.runId })
   }
 

@@ -1,5 +1,6 @@
 import { playGameSound } from './gameSounds'
 import { formatGameNumber } from '../shared/formatNumber'
+import { ARENA_TICK_SECONDS } from '../shared/fishJump'
 import { connectionMessage, progressMessage } from './connection'
 import { MovementHints } from './movementHints'
 import { TutorialClient } from './tutorial'
@@ -188,6 +189,11 @@ export function startClient(localPreview = false): void {
     state.result = data.result ? data.result + (data.peak ? '  Peak: ' + formatGameNumber(data.peak) : '') : ''
   })
   room.onMessage('revivalResult', data => { pickups.setCashBalance(data.cash, data.cashRevision) })
+  room.onMessage('sharkChase', data => {
+    if (data.runId !== snapshot.runId || form.phase !== 'fish' || form.fishId !== data.fishId
+      || dockPending || powerups.controls.shielded || (snapshot.tick - data.tick) * ARENA_TICK_SECONDS > 1) return
+    playGameSound('sharkWarning')
+  })
   room.onMessage('powerup', data => {
     if (form.phase !== 'fish' || form.fishId !== data.eater) return
     powerups.confirm(data, snapshot.fish.find(f => f.id === data.eater))
@@ -230,7 +236,7 @@ export function startClient(localPreview = false): void {
         serverTicks: data.tick - snapshot.tick, riding: form.phase === 'fish' }))
     }
     snapshot = data; lastSnapshot = receivedAt
-    mythic.apply(data)
+    mythic.apply(data, address)
     view.apply({ ...data, fish: visibleDockFish(data.fish, address) }, form.fishId, fullRoster)
     powerups.apply(data.powerups ?? [], data.tick, mine)
     if (mine?.id !== pendingReturn || mine?.boardState !== 2) pendingReturn = undefined
@@ -403,7 +409,7 @@ export function startClient(localPreview = false): void {
     // confirmed HUD for that same window without extending contact or input checks.
     const hudConnected = lastSnapshot > 0 && now - lastSnapshot < STEERING_TIMEOUT_MS
     const hudAllowed = !!profile && !shop.open && state.indexDisplay !== 'flex' && !tutorial.busy
-    mythic.display(hudConnected, hudAllowed, address)
+    mythic.display(hudConnected && !waitingForTextures(), hudAllowed)
     oceanZone.update(dt, mine, fishPosition, hudConnected && hudAllowed && riding && !dockPending)
     boundarySigns.update(dt, riding && alive && fishPosition ? fishPosition : playerPosition,
       !canInteract || tutorial.busy || stools.busy || state.indexDisplay === 'flex')

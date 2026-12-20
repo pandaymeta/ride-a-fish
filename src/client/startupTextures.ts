@@ -12,7 +12,6 @@ export const SHOP_FRAME = 'assets/Images/ui/fish-shop-stall.png'
 export const INDEX_ICON = 'assets/Images/ui/index-book-gold-hud.png'
 export const INDEX_BOOK = 'assets/Images/ui/book/parchment-book-uniform.png'
 export const INDEX_RARITY_DIAMOND = 'assets/Images/ui/book/rarity-diamond.png'
-export const MARLIN_CREST = 'assets/Images/ui/book/crown-marlin-crest.png'
 export const INDEX_TILE = 'assets/Images/ui/book/fish-tile-uniform.png'
 export const INDEX_SILHOUETTES = 'assets/Images/ui/book/fish-silhouettes-uniform.png'
 export const GUIDE_FRAME = 'assets/Images/ui/rean/dialogue-angular.png'
@@ -31,7 +30,7 @@ export const SHIELD_CELL_TEXTURE = 'assets/Images/shield-cell-palette-v1.png'
 const firstUseTextures = [COIN_TEXTURE, INDEX_ICON, HUD_SYMBOLS, FOOTPRINT_TEXTURE,
   SWIM_RIPPLES_TEXTURE, SWIM_SPRAY_TEXTURE, BOOST_SPLASH_TEXTURE, PICKUP_SPARKLE_TEXTURE]
 const priorityTextures = [...firstUseTextures, SHIELD_CELL_TEXTURE, DISCOVERY_SUNRAY_TEXTURE, FISH_ATLASES[0]]
-const backgroundTextures = [INDEX_BOOK, SHOP_FRAME, INDEX_RARITY_DIAMOND, INDEX_TILE, INDEX_SILHOUETTES, MARLIN_CREST, ...FISH_ATLASES.slice(1),
+const backgroundTextures = [INDEX_BOOK, SHOP_FRAME, INDEX_RARITY_DIAMOND, INDEX_TILE, INDEX_SILHOUETTES, ...FISH_ATLASES.slice(1),
   GUIDE_FRAME, GUIDE_NAMEPLATE, GUIDE_BUTTON, QUEST_FRAME, BOOST_TEXTURE, ...POWERUP_ICONS,
   MYTHIC_HUNT_BANNER, MYTHIC_RARITY_RAINBOW_TEXTURE, MYTHIC_RARITY_TEXT_TEXTURE,
   'assets/Images/ui/book/stat-hook.png', 'assets/Images/ui/book/stat-ruler.png',

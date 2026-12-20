@@ -24,7 +24,7 @@ export class MythicEvent {
   private mythicId?: number
   private announcedMythicId?: number
   private noticeUntil = 0
-  private noticeWinner = ''
+  private spawnSoundPending = false
   private title = ''
   private endSecond = 0
   private deadline = 0
@@ -32,7 +32,7 @@ export class MythicEvent {
   private warningWindow?: number
   private playedWarning?: number
 
-  apply(frame: ArenaSnapshot): void {
+  apply(frame: ArenaSnapshot, localAddress: string): void {
     const second = frame.serverSecond
     if (!Number.isFinite(second)) return
     const elapsed = second % MYTHIC_INTERVAL
@@ -48,16 +48,16 @@ export class MythicEvent {
       this.endSecond = 0
       this.playedWarning = undefined
       this.noticeUntil = 0
-      this.noticeWinner = ''
+      this.spawnSoundPending = false
       this.announcedMythicId = undefined
     }
     const recentSnapshot = previous && second - previous.serverSecond <= SPAWN_DETECTION_SECONDS
     if (mythic && this.announcedMythicId !== mythic.id && (!previous || this.mythicId !== mythic.id)
       && (elapsed < SPAWN_DETECTION_SECONDS || recentSnapshot)) {
       state.mythicNoticeTitle = mythicName(mythic.species) + ' HAS SPAWNED'
+      this.spawnSoundPending = true
       state.mythicNoticeFont = 22
       this.announcedMythicId = mythic.id
-      this.noticeWinner = ''
       this.noticeUntil = Date.now() + NOTICE_MS
     }
 
@@ -80,7 +80,13 @@ export class MythicEvent {
       && second - result.second < MYTHIC_RESULT_SECONDS) {
       this.title = result.winner ? 'MYTHIC CAUGHT' : 'MYTHIC ESCAPED'
       // A quick catch replaces the spawn banner. Repeated snapshots never restart it.
-      if (previous?.mythicResult?.second !== result.second) this.announceResult(result, second)
+      if (previous?.mythicResult?.second !== result.second) {
+        this.announceResult(result, second)
+        if (recentSnapshot && second - result.second < SPAWN_DETECTION_SECONDS) {
+          if (!result.winner) playGameSound('marlinEscaped')
+          else if (localAddress) playGameSound(result.winner === localAddress ? 'marlinWon' : 'marlinAnnouncement')
+        }
+      }
     }
     if (endSecond) {
       const deadline = Date.now() + (endSecond - second) * 1000
@@ -92,6 +98,7 @@ export class MythicEvent {
   }
 
   private announceResult(result: MythicResult, second: number): void {
+    this.spawnSoundPending = false
     this.noticeUntil = 0
     const remaining = NOTICE_MS - (second - result.second) * 1000
     if (!result.winner || remaining <= 0) return
@@ -99,21 +106,24 @@ export class MythicEvent {
     // Leave the full second line for the catch message beside the Marlin.
     const characters = Array.from(cleanDisplayName(result.winnerName) || 'Rider')
     const name = characters.length > 23 ? characters.slice(0, 22).join('') + '…' : characters.join('')
-    state.mythicNoticeTitle = name + '\nCAUGHT ' + mythicName(result.species)
+    state.mythicNoticeTitle = name + '\nCAUGHT THE ' + mythicName(result.species)
     state.mythicNoticeFont = Math.min(22, Math.floor(400 / Math.min(23, characters.length)))
-    this.noticeWinner = result.winner
     this.noticeUntil = Date.now() + remaining
   }
 
-  display(connected: boolean, allowed: boolean, localAddress = ''): void {
+  display(connected: boolean, allowed: boolean): void {
     const shown = connected && allowed && this.title !== ''
+    const now = Date.now()
     state.mythicDisplay = shown ? 'flex' : 'none'
-    const showNotice = connected && Date.now() < this.noticeUntil
-      && (!this.noticeWinner || (!!localAddress && localAddress !== this.noticeWinner))
-    state.mythicNoticeDisplay = showNotice ? 'flex' : 'none'
+    state.mythicNoticeDisplay = connected && now < this.noticeUntil ? 'flex' : 'none'
+    // Retry a hidden scene or busy audio pool only while this spawn banner is on screen.
+    if (this.spawnSoundPending) {
+      if (now >= this.noticeUntil) this.spawnSoundPending = false
+      else if (connected) this.spawnSoundPending = !playGameSound('marlinSpawn')
+    }
     if (shown) {
       state.mythicTitle = this.title
-      const remaining = this.endSecond ? Math.max(0, Math.ceil((this.deadline - Date.now()) / 1000)) : -1
+      const remaining = this.endSecond ? Math.max(0, Math.ceil((this.deadline - now) / 1000)) : -1
       if (remaining !== this.displayedSeconds) {
         this.displayedSeconds = remaining
         state.mythicClock = remaining < 0 ? '' : minutesSeconds(remaining)

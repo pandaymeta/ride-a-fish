@@ -7,7 +7,7 @@ import { BOOST_TEXTURE, SHIELD_CELL_TEXTURE, textureReady } from './startupTextu
 
 const BUBBLE_DIAMETER = 1.14
 const SHIELD_BUBBLE_MODEL = 'assets/Models/shield-geodesic-blue-v1.glb'
-const SHIELD_GRADIENT_SPEED = 1 / 12 // One slow blue cycle every 12 seconds.
+const SHIELD_GRADIENT_SPEED = 0.5 / 12 // Two rainbows per texture width, one color cycle every 12 seconds.
 
 export class FishPowerEffects {
   private shielded = false
@@ -60,7 +60,7 @@ export class FishPowerEffects {
   private createBubble(): Entity {
     const bubble = engine.addEntity()
     // One closed mesh joins all 52 cells along shared edges.
-    // Soft blue gradients drive color and emission together; cell opacity stays stable.
+    // Scale the texture's alpha so the rider stays visible through the rainbow cells.
     // Inherit the fish's centre and uniform scale through growth and rider reattachment.
     Transform.create(bubble, { parent: this.body, scale: Vector3.create(BUBBLE_DIAMETER, BUBBLE_DIAMETER, BUBBLE_DIAMETER) })
     GltfContainer.create(bubble, {
@@ -71,14 +71,14 @@ export class FishPowerEffects {
     GltfNodeModifiers.create(bubble, { modifiers: [{ path: '', castShadows: false,
       material: { material: { $case: 'pbr', pbr: {
         texture, emissiveTexture: texture,
-        albedoColor: { r: 1, g: 1, b: 1, a: 1 },
+        albedoColor: { r: 1, g: 1, b: 1, a: 0.65 },
         emissiveColor: Color3.White(), emissiveIntensity: 1.1,
         metallic: 0, roughness: 1, specularIntensity: .1,
         transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND
       } } }
     }] })
     // Native texture animation avoids material rewrites from the scene each frame.
-    // Clients without texture tween support retain the static blue gradient.
+    // Clients without texture tween support retain the static rainbow gradient.
     Tween.setTextureMoveContinuous(bubble, Vector2.create(1, 0), SHIELD_GRADIENT_SPEED)
     return bubble
   }

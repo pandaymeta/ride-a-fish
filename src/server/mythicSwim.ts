@@ -1,18 +1,16 @@
 import { SPEED, clamp } from '../shared/config'
 import { distanceSquared } from '../shared/eating'
 import type { FishState } from '../shared/messages'
-import { BOOST_MAX_MULTIPLIER } from '../shared/powerups'
-import { SHARK_RULES } from '../shared/shark'
+import { MYTHIC_DETECTION_RANGE, MYTHIC_ESCAPE_SPEED, MYTHIC_LOSE_RANGE } from '../shared/mythic'
 import { constrainSharkToWater, SHARK_WATER_MARGIN, MYTHIC_TURN_RATE, openHeading, withinSharkBoundary } from '../shared/sharkWaters'
 
-export const MYTHIC_ESCAPE_SPEED = SPEED * BOOST_MAX_MULTIPLIER
 const CRUISE_SPEED = SPEED * .45
 
 export function swimMythic(dt: number, now: number, fish: FishState,
   mounts: Iterable<FishState & { tracking: boolean }>): void {
   let nearest: FishState | undefined
-  // Use the same detection and release distances as the Hammerhead.
-  let rangeSquared = (fish.motion === 2 ? SHARK_RULES.loseRange : SHARK_RULES.detectionRange) ** 2
+  // Keep fleeing past the detection radius so a rider near the edge can't toggle escape every tick.
+  let rangeSquared = (fish.motion === 2 ? MYTHIC_LOSE_RANGE : MYTHIC_DETECTION_RANGE) ** 2
   for (const rider of mounts) {
     if (rider.boardState !== 2 || !rider.tracking) continue
     const d = distanceSquared(fish.x, fish.z, rider.x, rider.z)

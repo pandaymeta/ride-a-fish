@@ -1,10 +1,20 @@
 import { AudioSource, EngineInfo, engine, Entity } from '@dcl/sdk/ecs'
+import { CROWN_MARLIN } from '../shared/mythic'
+import { SHARK_SPECIES } from '../shared/shark'
 
 export const GAME_SFX = {
   board: { clip: 'assets/Audio/gameplay-sfx/01-board-fish.ogg', seconds: 0.8, volume: 0.42, priority: 2, cooldown: 500 },
   dock: { clip: 'assets/Audio/gameplay-sfx/02-dock-success.ogg', seconds: 1.08, volume: 0.46, priority: 2, cooldown: 1000 },
   danger: { clip: 'assets/Audio/gameplay-sfx/03-danger-entry.ogg', seconds: 1, volume: 0.5, priority: 3, cooldown: 2000 },
   mythicWarning: { clip: 'assets/Audio/gameplay-sfx/13-mythic-hunt.ogg', seconds: 0.94, volume: 0.33, priority: 3, cooldown: 2000 },
+  marlinSpawn: { clip: 'assets/Audio/gameplay-sfx/14-marlin-spawn.ogg', seconds: 1.64, volume: .60, priority: 3, cooldown: 5000 },
+  marlinWon: { clip: 'assets/Audio/gameplay-sfx/15-marlin-won.ogg', seconds: 1.96, volume: .53, priority: 4, cooldown: 8000 },
+  marlinAnnouncement: { clip: 'assets/Audio/gameplay-sfx/16-marlin-announcement.ogg', seconds: .88, volume: .36, priority: 3, cooldown: 8000 },
+  marlinEscaped: { clip: 'assets/Audio/gameplay-sfx/17-marlin-escaped.ogg', seconds: 1.44, volume: .36, priority: 3, cooldown: 8000 },
+  sharkWarning: { clip: 'assets/Audio/gameplay-sfx/18-shark-warning.ogg', seconds: 1.06, volume: .43, priority: 4, cooldown: 8000 },
+  sharkCatch: { clip: 'assets/Audio/gameplay-sfx/19-shark-catch.ogg', seconds: 1.16, volume: .62, priority: 4, cooldown: 1000 },
+  shopPurchase: { clip: 'assets/Audio/gameplay-sfx/20-shop-purchase.ogg', seconds: 1.07, volume: .5, priority: 3, cooldown: 0 },
+  playerChomp: { clip: 'assets/Audio/gameplay-sfx/21-player-chomp.ogg', seconds: .51, volume: .58, priority: 2, cooldown: 160 },
   safe: { clip: 'assets/Audio/gameplay-sfx/04-safe-entry.ogg', seconds: 0.88, volume: 0.34, priority: 2, cooldown: 2000 },
   shieldExpired: { clip: 'assets/Audio/gameplay-sfx/05-shield-expired.ogg', seconds: 0.8, volume: 0.5, priority: 3, cooldown: 1000 },
   boostExpired: { clip: 'assets/Audio/gameplay-sfx/06-boost-expired.ogg', seconds: 0.68, volume: 0.32, priority: 2, cooldown: 1000 },
@@ -17,6 +27,12 @@ export const GAME_SFX = {
 } as const
 export type GameSound = keyof typeof GAME_SFX
 export const GAME_SFX_ASSETS = Object.values(GAME_SFX).map(sound => sound.clip)
+
+// These catches have their own confirmed cue, even on the first discovery.
+export function hasSpecialCatchSound(species: number): boolean {
+  return species === SHARK_SPECIES || species === CROWN_MARLIN.index
+}
+
 interface Voice { entity: Entity; until: number; priority: number; pickup: boolean }
 const voices: Voice[] = []
 const lastPlayed = new Map<GameSound, number>()

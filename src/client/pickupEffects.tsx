@@ -105,7 +105,7 @@ export class PickupEffects {
     const discovery = event.kind === 1 && COLLECTIBLE_SPECIES.some(fish => fish.index === event.species)
       && !this.confirmedSpecies.has(event.species) && !this.predictedSpecies.has(event.species)
     if (event.kind === 1) this.predictedSpecies.add(event.species)
-    this.sounds.play(event.kind, discovery)
+    this.sounds.play(event.kind, discovery, event.species)
     const count = event.kind === 0 ? 1
       : event.value >= 36 ? 5 : event.value >= 18 ? 4 : event.value >= 6 ? 3 : 2
     for (let i = 0; i < count; i++) this.flight(event, true, i, count)

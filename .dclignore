@@ -87,3 +87,5 @@ assets/Images/ui/fish-shop.png
 assets/Images/ui/index-card-frames.png
 # The HUD now uses the gold Index book.
 assets/Images/ui/index-book-parchment.png
+# Retired Fish Index badge.
+assets/Images/ui/book/crown-marlin-crest.png

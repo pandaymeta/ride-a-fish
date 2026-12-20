@@ -2,8 +2,8 @@ import type { FishState } from '../shared/messages'
 import { ARENA_TICK_SECONDS } from '../shared/fishJump'
 import { isShark, SHARK_RULES } from '../shared/shark'
 import { fishBodyScale } from '../shared/fishGeometry'
-import { SPEED, clamp } from '../shared/config'
-import { BOOST_MAX_MULTIPLIER } from '../shared/powerups'
+import { clamp } from '../shared/config'
+import { MYTHIC_ESCAPE_SPEED, MYTHIC_LOSE_RANGE } from '../shared/mythic'
 import { constrainSharkToWater, MYTHIC_TURN_RATE, openHeading, withinSharkBoundary } from '../shared/sharkWaters'
 
 interface Point { x: number; z: number }
@@ -21,8 +21,8 @@ function angleDelta(to: number, from: number): number {
 // during a delivery gap, never starts a new chase or changes who gets eaten.
 function focus(fish: FishState, roster?: readonly FishState[]): FishState | undefined {
   if (!fish.motion || !roster) return
-  let closest: FishState | undefined, best = SHARK_RULES.loseRange ** 2
   const shark = isShark(fish)
+  let closest: FishState | undefined, best = (shark ? SHARK_RULES.loseRange : MYTHIC_LOSE_RANGE) ** 2
   for (const rider of roster) {
     if (!rider.owner || rider.boardState !== 2 || !withinSharkBoundary(rider)) continue
     if (shark && (fish.motion === 2 ? rider.mass <= fish.mass
@@ -70,7 +70,7 @@ export class SharkMotion {
       return
     }
     const distance = Math.hypot(fish.x - last.x, fish.z - last.z)
-    const limit = this.shark ? SHARK_RULES.chaseSpeed : SPEED * BOOST_MAX_MULTIPLIER
+    const limit = this.shark ? SHARK_RULES.chaseSpeed : MYTHIC_ESCAPE_SPEED
     this.speed = Math.min(limit, distance / ((tick - last.tick) * ARENA_TICK_SECONDS))
     // Still settle onto the final server pose when a shark stops for a bite.
     this.maxSpeed = Math.max(this.speed, SHARK_RULES.roamSpeed)

@@ -1,12 +1,11 @@
 /** @jsx ReactEcs.createElement */
 import ReactEcs, { UiEntity, Label } from '@dcl/sdk/react-ecs'
 import { actions } from '../client/state'
-import { GUIDE_BUTTON, INDEX_BOOK, INDEX_RARITY_DIAMOND, MARLIN_CREST, textureReady } from '../client/startupTextures'
+import { GUIDE_BUTTON, INDEX_BOOK, INDEX_RARITY_DIAMOND, textureReady } from '../client/startupTextures'
 import { FishBookTile } from './FishBookTile'
 import { MythicRarityText } from '../client/mythicRarityText'
 
 export interface State {
-  marlinCrest: 0 | 1 | 3 | 10
   tileRadius: number
   newBadgeFont: number
   tile0NewDisplay: 'none' | 'flex'
@@ -744,8 +743,7 @@ export const state: State = {
   "tile22NewDisplay": "none",
   "tile23NewDisplay": "none",
   "tile24NewDisplay": "none",
-  "tileRadius": 12.8,
-  "marlinCrest": 0
+  "tileRadius": 12.8
 }
 
 /** @ui-action */
@@ -761,16 +759,6 @@ export function FishIndexBook() {
       ? <UiEntity uiTransform={{ width: state.portraitSize, height: state.portraitSize, positionType: 'absolute', position: { left: state.portraitX, top: state.portraitY }, pointerFilter: 'none' }} uiBackground={{ texture: { src: state.portrait }, textureMode: 'stretch', uvs: state.portraitUvs }} />
       : <Label value="<b>?</b>" font="sans-serif" fontSize={state.portraitSize * .35} color={{ r: .4, g: .24, b: .11, a: 1 }} textAlign="middle-center"
           uiTransform={{ width: state.portraitSize, height: state.portraitSize, positionType: 'absolute', position: { left: state.portraitX, top: state.portraitY }, pointerFilter: 'none' }} />}
-    {state.marlinCrest > 0 && textureReady(MARLIN_CREST) &&
-      <UiEntity uiTransform={{ width: state.portraitSize * .38, positionType: 'absolute',
-        position: { left: state.portraitX + state.portraitSize * .935, top: state.portraitY + state.portraitSize * .06 },
-        flexDirection: 'column', alignItems: 'center', pointerFilter: 'none' }}>
-        <UiEntity uiTransform={{ width: state.portraitSize * .20, height: state.portraitSize * .20, pointerFilter: 'none' }}
-          uiBackground={{ texture: { src: MARLIN_CREST }, textureMode: 'stretch' }} />
-        {state.marlinCrest >= 3 && <Label value={'<b>' + state.marlinCrest + '+ catches</b>'} font="sans-serif"
-          fontSize={state.rarityFont * .68} textAlign="middle-center" textWrap="nowrap" color={{ r: .31, g: .16, b: .22, a: 1 }}
-          uiTransform={{ width: '100%', height: state.rarityH * .5, pointerFilter: 'none' }} />}
-      </UiEntity>}
     {textureReady(INDEX_BOOK) && textureReady(INDEX_RARITY_DIAMOND) &&
       <UiEntity uiTransform={{ width: state.rarityDiamondW, height: state.rarityDiamondH, positionType: 'absolute',
         position: { left: state.rarityDiamondX, top: state.rarityDiamondY }, pointerFilter: 'none' }}

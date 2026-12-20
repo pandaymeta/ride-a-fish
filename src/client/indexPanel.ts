@@ -4,7 +4,7 @@ import { formatNpcSize, NPC_SIZE_RANGES, RARITY_COLORS, RARITY_TEXT_COLORS } fro
 import { engine, Transform } from '@dcl/sdk/ecs'
 import { isMobile } from '@dcl/sdk/platform'
 import { peakWindow } from '../shared/fishRotation'
-import { CROWN_MARLIN, MYTHIC_INTERVAL } from '../shared/mythic'
+import { MYTHIC_INTERVAL } from '../shared/mythic'
 import { isShark } from '../shared/shark'
 import type { ArenaSnapshot, PlayerProfile } from '../shared/messages'
 import { COLLECTIBLE_SPECIES, collectedSpeciesCount } from '../shared/config'
@@ -177,7 +177,6 @@ function refreshCollection(profile?: PlayerProfile): void {
 function refreshDetails(): void {
   const fish = ENTRIES[selected]
   const caught = counts[fish.index] ?? 0
-  book.marlinCrest = fish.index !== CROWN_MARLIN.index || caught <= 0 ? 0 : caught >= 10 ? 10 : caught >= 3 ? 3 : 1
   book.nameFont = titleSize(selected, book.width / LAYOUT.width)
   book.selectedName = '<b>' + (caught > 0 ? fish.name.toUpperCase() : 'UNDISCOVERED') + '</b>'
   const portrait = sprite(selected)

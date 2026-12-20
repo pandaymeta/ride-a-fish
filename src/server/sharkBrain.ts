@@ -22,6 +22,8 @@ export class SharkBrain {
   private targetId?: number
   private goal?: Point
 
+  constructor(private readonly onChase?: (rider: SharkBody) => void) {}
+
   reset(): void { this.turnRate = 0; this.swimSpeed = 0; this.routeSide = 0; this.nextThink = 0; this.nextRoam = 0; this.targetId = undefined; this.goal = undefined }
 
   update(dt: number, now: number, shark: SharkBody, fish: readonly SharkBody[]): void {
@@ -51,6 +53,7 @@ export class SharkBrain {
         else prey = target
       }
       target = threat ?? prey
+      if (!threat && prey && (this.targetId !== prey.id || shark.motion !== 1)) this.onChase?.(prey)
       if (this.targetId !== target?.id) this.routeSide = 0
       this.targetId = target?.id
       shark.motion = threat ? 2 : prey ? 1 : 0

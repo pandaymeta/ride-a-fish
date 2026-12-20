@@ -1,7 +1,7 @@
 /** @jsx ReactEcs.createElement */
 import ReactEcs, { ReactEcsRenderer } from '@dcl/sdk/react-ecs'
 import { isMobile } from '@dcl/sdk/platform'
-import { playGameSound } from './gameSounds'
+import { hasSpecialCatchSound, playGameSound } from './gameSounds'
 import { EngineInfo, engine } from '@dcl/sdk/ecs'
 import { COLLECTIBLE_SPECIES, SPECIES } from '../shared/config'
 import { RARITY_COLORS } from '../shared/fishRarity'
@@ -61,7 +61,7 @@ export class FishDiscovery {
       if (ready < 0) return
       this.current = this.queue.splice(ready, 1)[0]
       this.age = 0
-      this.chimePlayed = false
+      this.chimePlayed = hasSpecialCatchSound(this.current)
       const fish = SPECIES[this.current]
       state.name = '<b>' + fish.name.toUpperCase() + '</b>'
       state.image = PORTRAITS[fish.bookSlot].src

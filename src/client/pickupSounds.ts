@@ -1,5 +1,6 @@
 import { AssetLoad, AudioSource, engine, Entity, Transform } from '@dcl/sdk/ecs'
-import { attachGameSoundVoices, GAME_SFX_ASSETS, playPickupSound, updateGameSoundVoices } from './gameSounds'
+import { SHARK_SPECIES } from '../shared/shark'
+import { attachGameSoundVoices, GAME_SFX_ASSETS, hasSpecialCatchSound, playGameSound, playPickupSound, updateGameSoundVoices } from './gameSounds'
 
 const COIN = 'assets/Audio/coin-collect.ogg'
 const BITE = 'assets/Audio/fish-bite.ogg'
@@ -21,7 +22,14 @@ export class PickupSounds {
     attachGameSoundVoices(this.voices)
   }
 
-  play(kind: number, discovery: boolean): void {
+  play(kind: number, discovery: boolean, species: number): void {
+    // PvP and roaming catches only arrive through the deduplicated server pickup.
+    if (kind === 2) { playGameSound('playerChomp'); return }
+    if (kind === 1 && hasSpecialCatchSound(species)) {
+      if (species === SHARK_SPECIES) playGameSound('sharkCatch')
+      // The hunt result selects the Marlin winner and spectator sounds together.
+      return
+    }
     // The confirmed discovery popup owns its chime, including slow-image cases.
     if (discovery) return
     const coin = kind === 0
