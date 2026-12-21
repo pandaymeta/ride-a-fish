@@ -17,6 +17,7 @@ import { NPC_SLOTS } from '../shared/npcs'
 import { areaAtPoint } from '../shared/areaBalance'
 import { ArenaSnapshot, FishState, FoodState, room } from '../shared/messages'
 import { NUMBER_UPDATE_INTERVAL, PlayerFishNumbers } from './fishNumbers'
+import { ChaseCrown } from './chaseCrown'
 import { FishMount } from './fishMount'
 import { FishWaveMotion } from './fishWaveMotion'
 import { FishJump } from './fishJump'
@@ -37,11 +38,22 @@ const NPC_IDLE_START_DISTANCE = 30
 const NPC_IDLE_STOP_DISTANCE = 36
 // Unity Explorer places the position anchor 0.75 m below the avatar root.
 const AVATAR_POSITION_ANCHOR_LIFT = 0.75
+const REMOTE_HEADING_MIN_DISTANCE = 0.04
+const REMOTE_HEADING_SNAP_DISTANCE = 4
 
 // Keep the rider, movement and network position on one axis. Slide only the
 // visible fish back so the selected point on its spine sits under the hips.
 function bodyOffsetZ(skin: number, scale: number): number {
   return -PLAYER_SKINS[skin].seat.z * scale
+}
+
+function inverseRotation(rotation: Quaternion): Quaternion {
+  return Quaternion.create(-rotation.x, -rotation.y, -rotation.z, rotation.w)
+}
+
+function npcAnimationSpeed(state: FishState, roaming: boolean): number {
+  if (!roaming || state.shield > 0) return NPC_IDLE_SPEED
+  return (state.motion ?? 0) > 0 ? 1.35 : 1
 }
 
 function idleInRange(camera: Vector3 | undefined, position: Vector3, active: boolean): boolean {
@@ -56,6 +68,7 @@ interface FishView {
   authored: boolean; moving: boolean; animationSpeed: number; lastTouchTick?: number; lastTouchAt?: number
   attached: boolean; lastX: number; lastZ: number; movingUntil: number
   riderAnchor?: { entity: Entity; lift?: number }
+  remoteSwim?: { x: number; z: number; yaw: number; targetYaw: number }
 }
 
 export class ArenaView {
@@ -70,6 +83,7 @@ export class ArenaView {
   private prediction = new PickupPrediction((kind, id, visible) => this.pickupVisibility(kind, id, visible),
     pickup => this.contact(pickup))
   private playerNumbers = new PlayerFishNumbers()
+  readonly chaseCrown = new ChaseCrown()
   private readonly waterEffects = new FishWaterEffectsPool()
   private readonly waterCandidates: WaterEffectCandidate[] = []
   private readonly playerStates: FishState[] = []
@@ -107,7 +121,7 @@ export class ArenaView {
     const rider = id === undefined ? undefined : this.fish.get(id)
     const shark = this.sharkId === undefined ? undefined : this.fish.get(this.sharkId)
     if (!rider || !shark || !this.localRiderSeated || !rider.state.owner) return
-    if (shark.state.mass <= rider.state.mass || rider.state.shield > 0 || (rider.state.powerShield ?? 0) > 0) return
+    if (shark.state.shield > 0 || shark.state.mass <= rider.state.mass || rider.state.shield > 0 || (rider.state.powerShield ?? 0) > 0) return
     const r = Transform.get(rider.root), s = Transform.get(shark.root)
     // Each rotated collision box, including the seat offset, fits inside one body scale.
     // Keep checking every frame at close range without building distant contact poses.
@@ -176,7 +190,7 @@ export class ArenaView {
     const view = this.fish.get(id)
     if (!view || view.authored) return settled
     this.restoreFishBody(view)
-    VisibilityComponent.createOrReplace(view.root, { visible: !hide })
+    VisibilityComponent.createOrReplace(view.root, { visible: !hide, propagateToChildren: true })
     view.jump?.reset()
     const transform = Transform.getMutable(view.root)
     transform.parent = engine.RootEntity
@@ -214,6 +228,29 @@ export class ArenaView {
     this.apply({ runId: '', tick: 0, serverSecond: 0, fish: [], food: [] })
   }
 
+  confirmRiderDefeat(id: number, tick: number): void {
+    // A defeat can arrive ahead of an older roster. Keep the mount gone until
+    // the roster has reached the tick that removed it.
+    if (tick > this.snapshotTick) this.confirmedFish.set(id, tick)
+    const view = this.fish.get(id)
+    if (view && !view.authored && id !== this.mountedFish) this.removeFishView(id, view)
+  }
+
+  private removeFishView(id: number, view: FishView): void {
+    view.rarityBadge?.dispose()
+    view.powerEffects?.dispose()
+    this.waterEffects.release(id)
+    if (view.authored) {
+      this.setNpcAnimation(view, false)
+      VisibilityComponent.createOrReplace(view.root, { visible: false })
+    } else {
+      engine.removeEntity(view.body)
+      if (view.riderAnchor) engine.removeEntity(view.riderAnchor.entity)
+      engine.removeEntity(view.root)
+    }
+    this.fish.delete(id)
+  }
+
   apply(snapshot: ArenaSnapshot, keepFish?: number, fullRoster = true): void {
     this.runId = snapshot.runId
     this.snapshotTick = snapshot.tick
@@ -239,20 +276,7 @@ export class ArenaView {
     this.npcTargets = fishStates.filter(f => !f.owner)
     if (fullRoster) this.prediction.reconcile(foodIds, present, snapshot.tick)
     for (const [id, view] of this.fish) {
-      if (!present.has(id) && id !== keepFish) {
-        view.rarityBadge?.dispose()
-        view.powerEffects?.dispose()
-        this.waterEffects.release(id)
-        if (view.authored) {
-          this.setNpcAnimation(view, false)
-          VisibilityComponent.createOrReplace(view.root, { visible: false })
-        } else {
-          engine.removeEntity(view.body)
-          if (view.riderAnchor) engine.removeEntity(view.riderAnchor.entity)
-          engine.removeEntity(view.root)
-        }
-        this.fish.delete(id)
-      }
+      if (!present.has(id) && id !== keepFish) this.removeFishView(id, view)
     }
     for (const state of fishStates) {
       const current = this.fish.get(state.id)
@@ -305,7 +329,8 @@ export class ArenaView {
     }
   }
 
-  update(dt: number, myMass: number, myFishId?: number, followPlayer = false, predictPickups = followPlayer, localPower?: LocalPowerControls, controlsBlocked = !predictPickups): void {
+  update(dt: number, myMass: number, myFishId?: number, followPlayer = false, predictPickups = followPlayer, localPower?: LocalPowerControls,
+    controlsBlocked = !predictPickups, showPlayerLabels = true, chaseTarget?: ArenaSnapshot['chaseTarget']): void {
     this.mount?.update(dt, localPower?.speedMultiplier ?? 1, followPlayer && !controlsBlocked)
     const alpha = 1 - Math.exp(-dt * 14)
     const playerStates = this.playerStates
@@ -365,9 +390,8 @@ export class ArenaView {
             view.attached = true
           } else if (Math.abs(t.position.y - (swimHeight - position.y)) > 0.001) t.position.y = swimHeight - position.y
         } else if (rider) {
-          // Explorer already interpolates the avatar. Apply the same heading to the
-          // seat and wake, including while the native attachment is resolving.
-          t.rotation = rider.rotation
+          const yaw = this.updateRemoteSwimYaw(view, rider.position, dt)
+          t.rotation = Quaternion.fromEulerDegrees(0, yaw * 180 / Math.PI, 0)
         } else {
           t.position.x += (view.state.x - t.position.x) * alpha
           t.position.z += (view.state.z - t.position.z) * alpha
@@ -421,9 +445,9 @@ export class ArenaView {
       const jumpHeight = view.jump?.height ?? 0
       if (view.waveMotion) {
         const ready = view.state.boardState === 2 && (localMount ? followPlayer && (predictPickups || !controlsBlocked) && this.localRiderSeated : !view.attached)
-        const moving = !!view.npcMotion || view.moving
+        const moving = view.npcMotion ? view.state.shield <= 0 : view.moving
         const bodyHeight = (view.state.owner ? PLAYER_SKINS[view.state.skin].height : SPECIES[view.state.species].height) * view.scale
-        const tilt = view.waveMotion.update(view.root, fishWaterHeight(view.state, view.scale), waveTime, dt,
+        view.waveMotion.update(view.root, fishWaterHeight(view.state, view.scale), waveTime, dt,
           moving, boosting, ready, bodyHeight,
           localMount ? this.mount!.steering : 0, jumpHeight, view.jump?.velocity ?? 0, view.jump?.airborne ?? false)
         if (attachLocalBody && localAvatar) {
@@ -435,7 +459,7 @@ export class ArenaView {
           const pose = Transform.getMutable(view.root)
           const offset = Vector3.rotate(Vector3.create(0, seatOffset, 0), pose.rotation)
           pose.position = Vector3.subtract(rider.position, offset)
-          if (local) this.updateRiderAnchor(view, rider.position, local, seatOffset, tilt)
+          if (localAvatar) this.updateRiderAnchor(view, rider, localAvatar, seatOffset, pose.rotation)
         }
       }
       if (view.waterCandidate) {
@@ -451,9 +475,7 @@ export class ArenaView {
       }
       if (view.powerEffects) {
         const shielded = id === myFishId && localPower ? localPower.shielded : (view.state.powerShield ?? 0) > 0
-        // Only the starter uses the Clownfish UV map. Other mounts keep their own
-        // material while sharing the faster swim animation, boost trail and shield.
-        view.powerEffects.update(shielded, boosting && view.state.skin === 0)
+        view.powerEffects.update(shielded, boosting ? PLAYER_SKINS[view.state.skin].id : undefined)
       }
       if (view.state.owner) {
         if (view.state.boardState === 2 && (id !== myFishId || followPlayer)) playerStates.push(view.state)
@@ -466,7 +488,11 @@ export class ArenaView {
     // Wave and jump motion must finish before updating the mobile rider's level floor.
     this.mount?.syncSupport(this.mountedFish !== undefined ? this.fish.get(this.mountedFish)?.jump?.height : 0)
     this.waterEffects.update(dt, this.waterCandidates, camera)
-    this.playerNumbers.update(dt, playerStates, myMass)
+    this.playerNumbers.update(dt, playerStates, myMass, sceneVisible && showPlayerLabels)
+    if (sceneVisible && chaseTarget) {
+      const self = PlayerIdentityData.getOrNull(engine.PlayerEntity)?.address.toLowerCase() === chaseTarget.address
+      this.chaseCrown.update(dt, local, chaseTarget, self ? local : remotePlayers.get(chaseTarget.address)?.position)
+    } else this.chaseCrown.hide()
   }
 
   private reportRoamingTouch(rider: FishView, prey: FishView, pose: { tick: number; x: number; z: number; yaw: number }, y: number): void {
@@ -496,12 +522,28 @@ export class ArenaView {
       rider: { x: position.x, y, z: position.z, seenTick: this.snapshotTick } })
   }
 
+  private updateRemoteSwimYaw(view: FishView, position: Vector3, dt: number): number {
+    const swim = view.remoteSwim ??= { x: position.x, z: position.z, yaw: view.state.yaw, targetYaw: view.state.yaw }
+    const dx = position.x - swim.x
+    const dz = position.z - swim.z
+    const distanceSquared = dx * dx + dz * dz
+    if (distanceSquared >= REMOTE_HEADING_MIN_DISTANCE ** 2) {
+      swim.x = position.x
+      swim.z = position.z
+      // A large position correction gives no useful swim direction.
+      swim.targetYaw = distanceSquared >= REMOTE_HEADING_SNAP_DISTANCE ** 2 ? view.state.yaw : Math.atan2(dx, dz)
+    }
+    // Hold the last heading between position samples and ease across the shortest turn.
+    const angle = swim.targetYaw - swim.yaw
+    swim.yaw += Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - Math.exp(-dt * 22))
+    return swim.yaw
+  }
+
   private followLocalAvatar(view: FishView, avatarRotation: Quaternion, seatHeight: number): void {
     // The collider and gameplay position stay in scene space. Only the visible
     // mesh follows the same native transform as the seated avatar.
-    const inverseAvatar = Quaternion.create(-avatarRotation.x, -avatarRotation.y, -avatarRotation.z, avatarRotation.w)
     const worldRotation = Transform.get(view.root).rotation
-    const rotation = Quaternion.multiply(inverseAvatar, worldRotation)
+    const rotation = Quaternion.multiply(inverseRotation(avatarRotation), worldRotation)
     const offset = Vector3.rotate(Vector3.create(0, -seatHeight, bodyOffsetZ(view.state.skin, view.scale)), rotation)
     const pose = Transform.get(view.body)
     if (pose.parent === engine.PlayerEntity && Vector3.distanceSquared(pose.position, offset) < .000001
@@ -521,7 +563,8 @@ export class ArenaView {
     body.rotation = Quaternion.Identity()
   }
 
-  private updateRiderAnchor(view: FishView, rider: Vector3, observer: Vector3, seatOffset: number, tilt: Quaternion): void {
+  private updateRiderAnchor(view: FishView, rider: { position: Vector3; rotation: Quaternion },
+    observer: { position: Vector3; rotation: Quaternion }, seatOffset: number, worldRotation: Quaternion): void {
     if (!view.riderAnchor) {
       const entity = engine.addEntity()
       Transform.create(entity, { position: Vector3.create(0, -1024, 0) })
@@ -529,35 +572,44 @@ export class ArenaView {
       view.riderAnchor = { entity }
     }
     const anchor = view.riderAnchor
+    const anchorPose = Transform.get(anchor.entity)
+    const desktop = getPlatform() === 'desktop'
     if (anchor.lift === undefined) {
       // Wait for the renderer to resolve the attachment before moving the model to it.
-      const rendered = Vector3.add(observer, Transform.get(anchor.entity).position)
-      if (getPlatform() === 'desktop') {
+      const rendered = Vector3.add(observer.position, anchorPose.position)
+      if (desktop) {
         // Unity's fixed pivot is independent of the age of the two pose samples.
         // Measuring their difference mid-jump can lock in a wrong seat height.
         if (rendered.y < 0 || !insideLagoon(rendered.x, rendered.z)) return
         anchor.lift = AVATAR_POSITION_ANCHOR_LIFT
       } else {
-        if (Math.hypot(rendered.x - rider.x, rendered.z - rider.z) > 2) return
-        const lift = rider.y - rendered.y
+        if (Math.hypot(rendered.x - rider.position.x, rendered.z - rider.position.z) > 2) return
+        const lift = rider.position.y - rendered.y
         if (Math.abs(lift - AVATAR_POSITION_ANCHOR_LIFT) < 0.25) anchor.lift = AVATAR_POSITION_ANCHOR_LIFT
         else if (Math.abs(lift) < 0.25) anchor.lift = 0
         else return
       }
     }
-    const offset = Vector3.rotate(Vector3.create(0, -seatOffset, bodyOffsetZ(view.state.skin, view.scale)), tilt)
-    offset.y += anchor.lift
+    // Unity reports the native anchor rotation relative to the observing avatar.
+    // Cancel the anchor's rotation while keeping its native position tracking.
+    const anchorRotation = desktop ? Quaternion.multiply(observer.rotation, anchorPose.rotation) : rider.rotation
+    const inverseAnchor = inverseRotation(anchorRotation)
+    const rotation = Quaternion.multiply(inverseAnchor, worldRotation)
+    const seatToBody = Vector3.rotate(Vector3.create(0, -seatOffset, bodyOffsetZ(view.state.skin, view.scale)), worldRotation)
+    seatToBody.y += anchor.lift
+    const offset = Vector3.rotate(seatToBody, inverseAnchor)
     const current = Transform.get(view.body)
     if (current.parent === anchor.entity && Vector3.distanceSquared(current.position, offset) < 0.000001
-      && Math.abs(current.rotation.x - tilt.x) < 0.0005 && Math.abs(current.rotation.y - tilt.y) < 0.0005
-      && Math.abs(current.rotation.z - tilt.z) < 0.0005 && Math.abs(current.rotation.w - tilt.w) < 0.0005) return
+      && Math.abs(current.rotation.x - rotation.x) < 0.0005 && Math.abs(current.rotation.y - rotation.y) < 0.0005
+      && Math.abs(current.rotation.z - rotation.z) < 0.0005 && Math.abs(current.rotation.w - rotation.w) < 0.0005) return
     const body = Transform.getMutable(view.body)
     body.parent = anchor.entity
     body.position = offset
-    body.rotation = tilt
+    body.rotation = rotation
   }
 
   private clearRiderAnchor(view: FishView): void {
+    view.remoteSwim = undefined
     if (!view.riderAnchor) return
     if (view.riderAnchor.lift !== undefined) this.restoreFishBody(view)
     engine.removeEntity(view.riderAnchor.entity)
@@ -578,7 +630,7 @@ export class ArenaView {
   }
 
   private setNpcAnimation(view: FishView, active: boolean): void {
-    const speed = !active ? 0 : view.npcMotion ? ((view.state.motion ?? 0) > 0 ? 1.35 : 1) : NPC_IDLE_SPEED
+    const speed = active ? npcAnimationSpeed(view.state, !!view.npcMotion) : 0
     if (view.animationSpeed === speed) return
     const animator = Animator.getMutableOrNull(view.body)
     const animation = animator?.states.find(state => state.clip === FISH_SWIM_CLIP)
@@ -620,7 +672,7 @@ export class ArenaView {
         invisibleMeshesCollisionMask: 0 })
     }
     const roaming = isShark(state) || isWildMythic(state)
-    let animationSpeed = authored ? 1 : 0.45
+    let animationSpeed = authored ? npcAnimationSpeed(state, roaming) : 0.45
     if (authored && !roaming) {
       const visible = !EngineInfo.getOrNull(engine.RootEntity)?.sceneHidden
       animationSpeed = visible && idleInRange(Transform.getOrNull(engine.CameraEntity)?.position,
@@ -628,7 +680,7 @@ export class ArenaView {
     }
     Animator.createOrReplace(body, { states: [{ clip: FISH_SWIM_CLIP, playing: true, loop: true,
       speed: animationSpeed, weight: 1, shouldReset: false }] })
-    const rarityBadge = authored ? new NpcRarityBadge(root, SPECIES[state.species].rarity) : undefined
+    const rarityBadge = authored ? new NpcRarityBadge(root, SPECIES[state.species].rarity, roaming) : undefined
     if (isShark(state)) this.sharkId = state.id
     const waveMotion = !authored || roaming ? new FishWaveMotion() : undefined
     const jump = state.owner ? new FishJump() : undefined

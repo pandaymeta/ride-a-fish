@@ -7,7 +7,9 @@ import { formatGameNumber } from './formatNumber'
 import { AREA_FOOD_COUNTS } from './areaBalance'
 
 export const WORLD_NAME = 'entenium.dcl.eth'
-export const SPEED = 7.5 // Original 5 m/s, increased by 50%; boost scales from this speed.
+// Stephy's chase event. Set to an empty string to disable the crown.
+export const CHASE_TARGET_ADDRESS = '0xddf0e06b3b52eb6d081c5e76be6d9879fe8d6a1b'
+export { SPEED } from './swimSpeed'
 export const ENTRY_SHIELD = 10
 export const FOOD_COUNT = AREA_FOOD_COUNTS.reduce((sum, count) => sum + count, 0)
 // Visible waterline shared by the fish and water effects.

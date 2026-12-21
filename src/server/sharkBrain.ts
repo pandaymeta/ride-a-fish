@@ -96,7 +96,9 @@ export class SharkBrain {
     if (Math.abs(turnStep) > Math.abs(turn) && turnStep * turn >= 0) { shark.yaw += turn; this.turnRate = 0 }
     else shark.yaw += turnStep
     const speed = shark.motion === 2 ? SHARK_RULES.fleeSpeed : shark.motion === 1 ? SHARK_RULES.chaseSpeed : SHARK_RULES.roamSpeed
-    this.swimSpeed += Math.max(-5 * dt, Math.min(5 * dt, speed - this.swimSpeed))
+    // Apply the escape boost immediately and never carry it into a chase or patrol.
+    if (shark.motion === 2 || this.swimSpeed > SHARK_RULES.chaseSpeed) this.swimSpeed = speed
+    else this.swimSpeed += Math.max(-5 * dt, Math.min(5 * dt, speed - this.swimSpeed))
     const travel = Math.min(distance, this.swimSpeed * dt)
     const next = { x: shark.x + Math.sin(shark.yaw) * travel, z: shark.z + Math.cos(shark.yaw) * travel }
     if (!insideLagoon(next.x, next.z, SHARK_WATER_MARGIN) || !withinSharkBoundary(next, SHARK_WATER_MARGIN)) {

@@ -70,7 +70,8 @@ export class SharkMotion {
       return
     }
     const distance = Math.hypot(fish.x - last.x, fish.z - last.z)
-    const limit = this.shark ? SHARK_RULES.chaseSpeed : MYTHIC_ESCAPE_SPEED
+    const limit = !this.shark ? MYTHIC_ESCAPE_SPEED
+      : this.motion === 2 ? SHARK_RULES.fleeSpeed : SHARK_RULES.chaseSpeed
     this.speed = Math.min(limit, distance / ((tick - last.tick) * ARENA_TICK_SECONDS))
     // Still settle onto the final server pose when a shark stops for a bite.
     this.maxSpeed = Math.max(this.speed, SHARK_RULES.roamSpeed)

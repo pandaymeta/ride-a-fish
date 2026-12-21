@@ -6,7 +6,7 @@ import { atPort, nearShop, SHOP_EXIT_RANGE, SHOP_TARGET_NAME } from '../shared/f
 import { engine, getWorldPosition, PlayerIdentityData, Transform } from '@dcl/sdk/ecs'
 import { fishSeatY } from '../shared/fishGeometry'
 import { SHARK_SPECIES } from '../shared/shark'
-import { FOOD_COUNT, onPlatform, SEA_Y, SPECIES } from '../shared/config'
+import { CHASE_TARGET_ADDRESS, FOOD_COUNT, onPlatform, SEA_Y, SPECIES } from '../shared/config'
 import { readNpcAnchors } from '../shared/npcs'
 import { ArenaSnapshot, room } from '../shared/messages'
 import { FULL_SNAPSHOT_INTERVAL_TICKS, SNAPSHOT_FISH_PER_PART, splitSnapshot, swimmerUpdate } from '../shared/snapshots'
@@ -52,6 +52,8 @@ export function startServer(localPreview = false): void {
   let lastRanks = new Map<string, { placement: number; rows: SizeRow[] }>()
   const playerPositions = new PlayerPositions()
   const displayNames = new Map<string, string>()
+  let crownVisible = true
+  let lastCrownRequest = ''
   const boarding = new DockReservations(arena, address => store.parkedMass(address),
     address => store.players.has(address) && identities.has(address) && !store.hasPendingRevival(address),
     address => store.equippedMount(address))
@@ -76,6 +78,10 @@ export function startServer(localPreview = false): void {
       // Multiple entities can describe one player. An identity-only entry must not erase a valid position.
       if (t?.position || !identities.get(address)?.position) identities.set(address, { guest: identity.isGuest, position })
     }
+  }
+  function rememberName(address: string, displayName: string): void {
+    const name = cleanDisplayName(displayName)
+    if (name) displayNames.set(address, name)
   }
   function notice(address: string, message: string): void {
     void room.send('notice', { message }, { to: [address] })
@@ -122,10 +128,7 @@ export function startServer(localPreview = false): void {
     if (now - (lastLeaderboardRequest.get(address) ?? 0) < 2_000) return
     lastLeaderboardRequest.set(address, now)
     // An identity and its profile can be ready before the first hello reaches the server.
-    if (!displayNames.has(address)) {
-      const name = cleanDisplayName(data.displayName)
-      if (name) displayNames.set(address, name)
-    }
+    if (!displayNames.has(address)) rememberName(address, data.displayName)
     updateLeaderboards(address)
     void globalSizes.read().then(scores => {
       if (identities.has(address)) void room.send('leaderboardResult', {
@@ -141,7 +144,12 @@ export function startServer(localPreview = false): void {
   let layout: ArenaSnapshot | undefined
   let lastFullTick = 0
   function sendSnapshot(address?: string): void {
-    const snapshot = { ...arena.snapshot(), runId }
+    // Only a confirmed ride carries the crown. Docking ends it immediately.
+    const mount = crownVisible && CHASE_TARGET_ADDRESS ? arena.getMount(CHASE_TARGET_ADDRESS) : undefined
+    const position = mount?.boardState === 2 && mount.tracking ? identities.get(mount.owner)?.position : undefined
+    const chaseTarget = mount && position
+      ? { address: mount.owner, x: position.x, y: position.y, z: position.z } : undefined
+    const snapshot = { ...arena.snapshot(), runId, chaseTarget }
     const result = snapshot.mythicResult
     // Repeat the result only while visible, so a lost packet cannot swallow the announcement.
     if (result && snapshot.serverSecond - result.second >= MYTHIC_RESULT_SECONDS) snapshot.mythicResult = undefined
@@ -221,8 +229,7 @@ export function startServer(localPreview = false): void {
     refreshIdentities()
     const identity = identities.get(address)
     if (identity) {
-      const name = cleanDisplayName(data.displayName)
-      if (name) displayNames.set(address, name)
+      rememberName(address, data.displayName)
       const session = data.previewSession
       if (localPreview && session && session !== previewPlayer?.session && store.players.has(address)
         && (!previewPlayer || previewPlayer.address === address || !identities.has(previewPlayer.address))) {
@@ -396,6 +403,15 @@ export function startServer(localPreview = false): void {
     if (context) arena.jump(context.from.toLowerCase(), data.fishId)
   })
 
+  room.onMessage('toggleChaseCrown', (data, context) => {
+    if (!CHASE_TARGET_ADDRESS || context?.from.toLowerCase() !== CHASE_TARGET_ADDRESS || data.runId !== runId) return
+    if (!data.requestId || data.requestId.length > 64 || data.requestId === lastCrownRequest) return
+    const mount = arena.getMount(CHASE_TARGET_ADDRESS)
+    if (!mount?.tracking || mount.boardState !== 2 || mount.id !== data.fishId || !identities.has(CHASE_TARGET_ADDRESS)) return
+    lastCrownRequest = data.requestId
+    crownVisible = !crownVisible
+  })
+
   room.onMessage('roamingTouch', (data, context) => {
     if (!context || data.runId !== runId) return
     const address = context.from.toLowerCase(), rider = arena.getMount(address)
@@ -438,9 +454,12 @@ export function startServer(localPreview = false): void {
         void store.flush(event.owner)
       }
       if (event.type === 'eaten') {
+        swimmerCaught = true
         store.lose(event.owner, event.eventId, event.mass, event.byShark, displayNames.get(event.eater), event.byMythic)
         void store.flush(event.owner)
-        void room.send('eaten', { eventId: event.eventId, byShark: event.byShark }, { to: [event.owner] })
+        // The compact notice lets clients remove the fish even if a split roster is delayed.
+        void room.send('eaten', { runId, tick: arena.tick, fishId: event.fishId, owner: event.owner,
+          eventId: event.eventId, byShark: event.byShark })
       }
       if (event.type === 'growth') {
         store.grow(event.owner, event.mass)
@@ -499,6 +518,10 @@ export function startServer(localPreview = false): void {
         else {
           if (!missingSince.has(address)) missingSince.set(address, arena.time)
           if (arena.time - missingSince.get(address)! > 3) {
+            if (address === CHASE_TARGET_ADDRESS) {
+              crownVisible = true
+              lastCrownRequest = ''
+            }
             boarding.remove(address)
             const fish = arena.getMount(address)
             const hadFish = !!fish

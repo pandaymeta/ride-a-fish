@@ -26,18 +26,22 @@ let openedAt = 0
 let sharkAtOpen = ''
 export let indexRevision = 0
 
-export function utcTime(second: number): string {
-  const hour = Math.floor(second / 3600) % 24, minute = Math.floor(second / 60) % 60
-  return String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0') + ' UTC'
+function localTime(second: number): string {
+  // Convert the event timestamp so daylight saving uses the offset on the event date.
+  const date = new Date(second * 1000)
+  const hours = String(date.getHours()).padStart(2, '0')
+  const minutes = String(date.getMinutes()).padStart(2, '0')
+  return hours + ':' + minutes + (date.getTimezoneOffset() === 0 ? ' UTC' : ' local')
 }
 
 // At :15 and :45 the book helps locate the existing shark for five minutes.
 // This never spawns or moves a shark and requires no additional network traffic.
-function sharkHint(frame: ArenaSnapshot): string {
-  const elapsed = frame.serverSecond % 1800
+function sharkHint(second: number, frame?: ArenaSnapshot): string {
+  const elapsed = second % 1800
   if (elapsed < 900 || elapsed >= 1200) {
-    return 'Track at ' + utcTime(frame.serverSecond - elapsed + (elapsed < 900 ? 900 : 2700))
+    return 'Track at ' + localTime(second - elapsed + (elapsed < 900 ? 900 : 2700))
   }
+  if (!frame) return 'Tracking active'
   const shark = frame.fish.find(isShark)
   if (!shark) return 'Shark returning'
   const player = Transform.getOrNull(engine.PlayerEntity)?.position
@@ -54,7 +58,11 @@ function clockLabel(): string {
   if (fish.rarity === 'Mythic') return 'Hunt every ' + MYTHIC_INTERVAL / 60 + ' min'
   if (fish.rarity === 'Secret') return sharkAtOpen
   const peak = peakWindow(fish.index, openedAt)
-  return peak ? 'Peak ' + utcTime(peak.start) : 'Any time'
+  if (!peak) return 'Any time'
+  const date = new Date(peak.start * 1000)
+  const hour = date.getHours()
+  const minutes = String(date.getMinutes()).padStart(2, '0')
+  return `Peak: ${hour % 12 || 12}:${minutes} ${hour < 12 ? 'AM' : 'PM'} Local Time`
 }
 
 let selected = 0
@@ -135,7 +143,7 @@ export function setupIndex(read: () => { profile?: PlayerProfile; frame?: ArenaS
       if (changed) {
         const { profile, frame } = read()
         openedAt = frame?.serverSecond ?? Math.floor(Date.now() / 1000)
-        sharkAtOpen = frame ? sharkHint(frame) : 'Track at :15 and :45 UTC'
+        sharkAtOpen = sharkHint(openedAt, frame)
         updateDiscoveryBadge()
         waitingForProfile = !profile
         refreshCollection(profile)

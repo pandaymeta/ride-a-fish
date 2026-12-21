@@ -18,7 +18,15 @@ export const GUIDE_FRAME = 'assets/Images/ui/rean/dialogue-angular.png'
 export const GUIDE_NAMEPLATE = 'assets/Images/ui/rean/nameplate-angular.png'
 export const GUIDE_BUTTON = 'assets/Images/ui/rean/button-angular.png'
 export const QUEST_FRAME = 'assets/Images/ui/rean/quest-parchment.png'
-export const BOOST_TEXTURE = 'assets/Images/KOFTE/Fish_05-boost.jpg'
+export const BOOST_TEXTURES: Readonly<Partial<Record<string, string>>> = {
+  clownfish: 'assets/Images/KOFTE/Fish_05-boost.jpg',
+  'sunset-discus': 'assets/Images/KOFTE/Fish_25-albedo.jpg',
+  'royal-bannerfish': 'assets/Images/KOFTE/Fish_15-albedo.jpg',
+  'aurora-koi': 'assets/Images/KOFTE/Fish_23-albedo.jpg',
+  'abyssal-angler': 'assets/Images/KOFTE/Fish_11-albedo.jpg',
+  'crown-marlin': 'assets/Images/KOFTE/Fish_01-albedo.jpg',
+  'golden-cowfish': 'assets/Images/KOFTE/Fish_22-albedo.jpg'
+}
 export const FOOTPRINT_TEXTURE = 'assets/Images/sand-footprint.png'
 export const SWIM_RIPPLES_TEXTURE = 'assets/Images/reference-swim-ripples.png'
 export const SWIM_SPRAY_TEXTURE = 'assets/Images/reference-swim-spray.png'
@@ -31,10 +39,11 @@ const firstUseTextures = [COIN_TEXTURE, INDEX_ICON, HUD_SYMBOLS, FOOTPRINT_TEXTU
   SWIM_RIPPLES_TEXTURE, SWIM_SPRAY_TEXTURE, BOOST_SPLASH_TEXTURE, PICKUP_SPARKLE_TEXTURE]
 const priorityTextures = [...firstUseTextures, SHIELD_CELL_TEXTURE, DISCOVERY_SUNRAY_TEXTURE, FISH_ATLASES[0]]
 const backgroundTextures = [INDEX_BOOK, SHOP_FRAME, INDEX_RARITY_DIAMOND, INDEX_TILE, INDEX_SILHOUETTES, ...FISH_ATLASES.slice(1),
-  GUIDE_FRAME, GUIDE_NAMEPLATE, GUIDE_BUTTON, QUEST_FRAME, BOOST_TEXTURE, ...POWERUP_ICONS,
+  GUIDE_FRAME, GUIDE_NAMEPLATE, GUIDE_BUTTON, QUEST_FRAME, ...POWERUP_ICONS,
   MYTHIC_HUNT_BANNER, MYTHIC_RARITY_RAINBOW_TEXTURE, MYTHIC_RARITY_TEXT_TEXTURE,
   'assets/Images/ui/book/stat-hook.png', 'assets/Images/ui/book/stat-ruler.png',
-  'assets/Images/ui/book/stat-coin.png', 'assets/Images/ui/book/stat-clock.png']
+  'assets/Images/ui/book/stat-coin.png', 'assets/Images/ui/book/stat-clock.png',
+  ...Object.values(BOOST_TEXTURES).filter((path): path is string => !!path)]
 const loaded = new Set<string>()
 const MAX_ATTEMPTS = 3
 const REQUEST_TIMEOUT_MS = 20_000

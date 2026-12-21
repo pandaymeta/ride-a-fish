@@ -10,6 +10,8 @@ The test scene is open for public testing in **rideafish.dcl.eth**. [Play Ride A
 
 Press **E** near the NPC Guide for the tutorial, or beside your fish to board. Use **WASD** to swim and **Space** to jump. Press **E** at the dock to park your fish at its current size. Your fish size is saved after catches, docking, and leaving. If you're eaten, Rean offers a revival for half your last fish size in coins, rounded up, or a free respawn at size 1.
 
+On desktop, press **2** for the 25 m wide view. Right-click to toggle mouse look. Press **1** or **2** to ease back to the standard scroll-wheel camera.
+
 To preview locally, open the project in Decentraland Creator Hub and choose **Play → Desktop Client**.
 
 ## Local island assets

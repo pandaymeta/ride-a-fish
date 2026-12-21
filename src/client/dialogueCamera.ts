@@ -16,6 +16,8 @@ export class DialogueCamera {
   private previousCamera?: Entity
   private previousInput: ReturnType<typeof InputModifier.getOrNull> = null
 
+  get hidesAvatars(): boolean { return this.focused || this.revealAfter > 0 }
+
   /** Keep Rean looking at the active close-up, even when the player stands beside her. */
   get facingPosition(): Vector3 | undefined {
     if (!this.focused || this.camera === undefined

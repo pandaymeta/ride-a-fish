@@ -14,11 +14,12 @@ export function splitSnapshot<F extends FishState>(snapshot: Omit<ArenaSnapshot,
     runId: snapshot.runId, tick: snapshot.tick, serverSecond: snapshot.serverSecond, index, total,
     fish: snapshot.fish.slice(index * SNAPSHOT_FISH_PER_PART, (index + 1) * SNAPSHOT_FISH_PER_PART),
     food: index === 0 ? snapshot.food : [], powerups: index === 0 ? snapshot.powerups ?? [] : [],
-    mythicResult: index === 0 ? snapshot.mythicResult : undefined
+    mythicResult: index === 0 ? snapshot.mythicResult : undefined,
+    chaseTarget: index === 0 ? snapshot.chaseTarget : undefined
   }))
 }
 
-type SwimmerUpdate = Pick<ArenaSnapshot, 'runId' | 'tick' | 'serverSecond' | 'fish' | 'mythicResult'> & { baseTick: number }
+type SwimmerUpdate = Pick<ArenaSnapshot, 'runId' | 'tick' | 'serverSecond' | 'fish' | 'mythicResult' | 'chaseTarget'> & { baseTick: number }
 
 function swimmer(fish: FishState): boolean {
   return !!fish.owner || isShark(fish) || isWildMythic(fish)
@@ -42,7 +43,7 @@ export function swimmerUpdate<F extends FishState>(base: ArenaSnapshot, next: Om
       || current.mass !== prev.mass || current.shield !== prev.shield || current.species !== prev.species) return
   }
   return { runId: next.runId, tick: next.tick, baseTick: base.tick, serverSecond: next.serverSecond,
-    fish, mythicResult: next.mythicResult }
+    fish, mythicResult: next.mythicResult, chaseTarget: next.chaseTarget }
 }
 
 // Each update contains every swimmer, independent of intervening updates.
@@ -59,7 +60,7 @@ export function mergeSwimmers(previous: ArenaSnapshot, update: SwimmerUpdate): A
   }
   if (n !== update.fish.length) return
   return { runId: previous.runId, tick: update.tick, serverSecond: update.serverSecond, mythicResult: update.mythicResult,
-    fish, food: previous.food, powerups: previous.powerups }
+    fish, food: previous.food, powerups: previous.powerups, chaseTarget: update.chaseTarget }
 }
 
 // Apply only a complete frame. A missing/delayed packet must never look like
@@ -91,6 +92,7 @@ export class SnapshotAssembler {
         snapshot.food = data.food
         snapshot.powerups = data.powerups ?? []
         snapshot.mythicResult = data.mythicResult
+        snapshot.chaseTarget = data.chaseTarget
       }
     }
     return snapshot

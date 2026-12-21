@@ -1,4 +1,4 @@
-import { Animator, Billboard, BillboardMode, ColliderLayer, engine, Entity, GltfContainer, GltfNodeModifiers, InputAction, inputSystem,
+import { Animator, Billboard, BillboardMode, ColliderLayer, engine, Entity, getWorldPosition, GltfContainer, GltfNodeModifiers, InputAction, inputSystem,
   MeshCollider, PointerEvents, PointerEventType, Transform, VisibilityComponent } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
@@ -12,6 +12,11 @@ const RIDE_PROMPT_MODEL = 'assets/Models/ride-boarding-cartoon-bubble.glb'
 const RIDE_PROMPT_SIZE = 1.78
 const RIDE_PROMPT_POP_DURATION = .28
 const RIDE_PROMPT_PULSE_PERIOD = 1.12
+const RING_INNER_RADIUS = 1.115 // Model metres, measured to the inside of the dashes.
+const MIN_RING_RADIUS = .85
+// The mount models are one metre long before scaling. Include the fins and tail motion.
+const MOUNT_FOOTPRINT_RADIUS = .67
+const RING_GAP = .18
 
 // These guide entities are local-only. Slot ownership comes from the server, never a client race.
 export class DockBoarding {
@@ -78,6 +83,17 @@ export class DockBoarding {
     this.promptElapsed = elapsed + step
   }
 
+  private fitRing(entity: Entity, fishBody: Entity, fishScale: number): void {
+    const centre = getWorldPosition(engine, fishBody)
+    const ring = Transform.getMutable(entity)
+    const scale = Math.max(MIN_RING_RADIUS, fishScale * MOUNT_FOOTPRINT_RADIUS + RING_GAP) / RING_INNER_RADIUS
+    ring.position.x = centre.x
+    ring.position.z = centre.z
+    ring.scale.x = scale
+    ring.scale.z = scale
+    ring.rotation = Quaternion.fromEulerDegrees(0, this.clock * 28, 0)
+  }
+
   update(dt: number, mine: FishState | undefined, phase: string, seated: boolean, available: boolean, pending: boolean,
     arrowUnlocked = true, status = '', hideRing = false): void {
     const step = Math.min(dt, 0.1)
@@ -89,10 +105,11 @@ export class DockBoarding {
       this.shown = show
       if (show >= 0) console.log('[BOARDING] Your reserved berth:', show + 1)
     }
-    if (show >= 0 && VisibilityComponent.get(this.rings[show]).visible !== !hideRing) {
-      VisibilityComponent.getMutable(this.rings[show]).visible = !hideRing
-    }
     const fish = mine && this.view.fish.get(mine.id)
+    const showRing = !!fish && !hideRing
+    if (show >= 0 && VisibilityComponent.get(this.rings[show]).visible !== showRing) {
+      VisibilityComponent.getMutable(this.rings[show]).visible = showRing
+    }
     const player = Transform.getOrNull(engine.PlayerEntity)?.position
     const inRange = !!player && !!mine && withinBoardingRange(player, mine)
     const interact = show >= 0 && !!fish && mine?.boardState === 0 && available && !pending && state.indexDisplay !== 'flex'
@@ -101,7 +118,7 @@ export class DockBoarding {
     if (VisibilityComponent.get(this.arrow).visible !== showArrow) VisibilityComponent.getMutable(this.arrow).visible = showArrow
     this.setPromptVisible(interact)
     if (show >= 0 && fish && mine) {
-      Transform.getMutable(this.rings[show]).rotation = Quaternion.fromEulerDegrees(0, this.clock * 28, 0)
+      if (showRing) this.fitRing(this.rings[show], fish.body, fish.scale)
       const p = Transform.get(fish.root).position
       const fishTop = p.y + PLAYER_SKINS[mine.skin].height * fish.scale / 2
       const bubbleY = fishTop + RIDE_PROMPT_SIZE / 2 + .39

@@ -60,6 +60,7 @@ export class TutorialClient {
   private indexHintPending = false
   get highlightIndex(): boolean { return this.indexHintPending }
   get busy(): boolean { return state.dialogueVisible || this.fishIntroduction.blocking }
+  get hidesPlayerLabels(): boolean { return this.dialogueCamera.hidesAvatars || this.fishIntroduction.hidesAvatars }
   get allowsIndex(): boolean { return state.dialogueVisible || this.fishIntroduction.busy }
   get showingFishIntroduction(): boolean { return this.fishIntroduction.blocking }
   get interacting(): boolean { return this.listening || this.busy }

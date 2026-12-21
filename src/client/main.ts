@@ -12,10 +12,11 @@ import { AvatarBase, AvatarEquippedData, engine, PlayerIdentityData, Transform }
 import { isStateSyncronized } from '@dcl/sdk/network'
 import { onPlatform, SEA_Y } from '../shared/config'
 import { ArenaSnapshot, PlayerProfile, room } from '../shared/messages'
-import { isMobile } from '@dcl/sdk/platform'
+import { getPlatform, isMobile } from '@dcl/sdk/platform'
 import { setupGameHud } from './gameHud'
 import { waitingForTextures } from './startupTextures'
 import { MobileCameraControls } from './mobileCameraControls'
+import { DesktopCameraControls } from './desktopCameraControls'
 import { actions } from './state'
 import { state } from '../ui/RideHud'
 import { state as zoneHud } from '../ui/OceanZoneHud'
@@ -78,6 +79,11 @@ export function startClient(localPreview = false): void {
   const view = new ArenaView(pickup => pickups.predict(pickup), landing => islandAudio.splash(landing))
   const form = new FishForm(view)
   const mobileCamera = new MobileCameraControls()
+  const desktopCamera = new DesktopCameraControls()
+  function updateCamera(dt: number, mode?: 'lobby' | 'fish') {
+    if (getPlatform() === 'desktop') desktopCamera.update(dt, mode)
+    else mobileCamera.update(dt, mode)
+  }
   let snapshot: ArenaSnapshot = { runId: '', tick: 0, serverSecond: 0, fish: [], food: [] }
   const retiredRuns = new Set<string>()
   const snapshotAssembler = new SnapshotAssembler()
@@ -158,7 +164,12 @@ export function startClient(localPreview = false): void {
     }
   })
   room.onMessage('eaten', data => {
-    eatenSound.play(data.eventId)
+    if (data.runId !== snapshot.runId) return
+    if (data.owner === address) {
+      eatenSound.play(data.eventId)
+      if (form.fishId === data.fishId) returnAfterFishLoss()
+    }
+    view.confirmRiderDefeat(data.fishId, data.tick)
   })
   room.onMessage('notice', data => { dockPending = false; notice(data.message) })
   room.onMessage('dockReady', data => {
@@ -204,6 +215,14 @@ export function startClient(localPreview = false): void {
     if (data.kind !== 2) view.confirmPickup(data.kind, data.target, data.tick, data.mass)
     pickups.pickup(data)
   })
+  function returnAfterFishLoss(): void {
+    boardRequest = undefined
+    dockPending = false; dockedFish = undefined
+    if (form.phase === 'fish' || form.phase === 'transforming' || form.phase === 'docking') {
+      void form.returnToLobby()
+      state.indexDisplay = 'none'
+    }
+  }
   function applySnapshot(data: ArenaSnapshot, fullRoster = true): void {
     if (!data.runId || retiredRuns.has(data.runId)) return
     if (data.runId === snapshot.runId) {
@@ -242,12 +261,7 @@ export function startClient(localPreview = false): void {
     if (mine?.id !== pendingReturn || mine?.boardState !== 2) pendingReturn = undefined
     if (!mine || (form.fishId !== undefined && form.fishId !== mine.id
       && (form.phase === 'fish' || form.phase === 'transforming' || form.phase === 'docking'))) {
-      boardRequest = undefined
-      dockPending = false; dockedFish = undefined
-      if (form.phase === 'fish' || form.phase === 'transforming' || form.phase === 'docking') {
-        void form.returnToLobby()
-        state.indexDisplay = 'none'
-      }
+      returnAfterFishLoss()
     } else if (mine.boardState === 0 && dockedFish === mine.id) {
       dockedFish = undefined; dockPending = false
     } else if (mine.boardState === 1 && form.phase === 'lobby' && boardRequest?.fishId === mine.id) {
@@ -281,7 +295,8 @@ export function startClient(localPreview = false): void {
     const identity = PlayerIdentityData.getOrNull(engine.PlayerEntity)
     if ((!identity && !AvatarBase.has(engine.PlayerEntity) && !AvatarEquippedData.has(engine.PlayerEntity))
       || !Transform.has(engine.PlayerEntity)) {
-      mobileCamera.update(dt, undefined)
+      view.chaseCrown.hide()
+      updateCamera(dt)
       mythic.display(false, false)
       dock.setPromptVisible(false)
       shop.update(snapshot.runId)
@@ -326,7 +341,8 @@ export function startClient(localPreview = false): void {
       !boardRequest && !dockPending && !stools.busy && !tutorial.busy && !waitingForTextures()
     shop.update(snapshot.runId, profile, atRest ? playerPosition : undefined)
     if (!sceneReady) {
-      mobileCamera.update(dt, undefined); mythic.display(false, false); dock.setPromptVisible(false)
+      view.chaseCrown.hide()
+      updateCamera(dt); mythic.display(false, false); dock.setPromptVisible(false)
       state.phase = 'Scene setup pending'; state.mass = 'Lobby and sea are being connected.'; return
     }
     const riding = form.phase === 'fish' && mine?.boardState === 2
@@ -387,11 +403,15 @@ export function startClient(localPreview = false): void {
       ? shop.interact() : undefined
     const canInteract = serverReady && !!profile && !shop.open
     const freeCamera = (canInteract || steering) && !tutorial.busy && !stools.busy && !boardRequest && !dockPending && state.indexDisplay !== 'flex'
-    mobileCamera.update(dt, freeCamera ?
+    updateCamera(dt, freeCamera ?
       (form.phase === 'lobby' ? 'lobby' : steering ? 'fish' : undefined) : undefined)
     powerups.updateControl(dt, mine, riding, alive, state.indexDisplay === 'flex')
     setMobileRideJumpActive(isMobile() && riding && alive && !dockPending && state.indexDisplay !== 'flex')
-    view.update(dt, mine?.mass ?? 1, mine?.id, riding, riding && alive && !dockPending, powerups.controls, !steering)
+    if (mine && steering && serverReady && freeCamera && view.localRiderSeated) {
+      view.chaseCrown.pollToggle(address, snapshot.runId, mine.id, previewSession)
+    }
+    view.update(dt, mine?.mass ?? 1, mine?.id, riding, riding && alive && !dockPending, powerups.controls,
+      !steering, !tutorial.hidesPlayerLabels, alive ? snapshot.chaseTarget : undefined)
     if (localPreview && riding && !dockPending && state.indexDisplay !== 'flex' && now >= nextRideDiagnostic
       && (dt >= .05 || now - lastSnapshot >= 350 || !view.localRiderSeated)) {
       nextRideDiagnostic = now + 3000
@@ -399,7 +419,7 @@ export function startClient(localPreview = false): void {
         profileAgeMs: lastProfile ? now - lastProfile : undefined, transportReady: room.isReady(),
         steering, seated: view.localRiderSeated, waitingForRelease: view.awaitingMovementRelease }))
     }
-    form.updateRiderPose(steering)
+    form.updateRiderPose()
     const fishPosition = view.localFishPosition
     const airborne = view.localFishAirborne
     tutorial.updateRecoverySound(form.phase === 'lobby' && !!mine && mine.boardState === 0
@@ -462,7 +482,8 @@ export function startClient(localPreview = false): void {
     if (Date.now() > noticeUntil) state.notice = form.phase === 'fish'
       ? view.awaitingMovementRelease ? (isMobile() ? 'Release the joystick, then move it again to swim.' : 'Release WASD, then press again to swim.')
         : isMobile() ? 'Joystick to swim · Drag to look · Pinch to zoom · Hold 1/2 to zoom or 3/4 to orbit'
-        : 'WASD to ride · Right-click to toggle mouse look · Scroll to zoom · Bigger players and sharks are dangerous'
+        : getPlatform() === 'desktop' ? 'WASD to ride · Scroll to zoom · 2 for wide view · 1 to return'
+          : 'WASD to ride · Right-click to toggle mouse look · Scroll to zoom · Bigger players and sharks are dangerous'
       : 'Find your fish at the dock and press E. Discoveries survive each run.'
   })
   console.log('[CLIENT] Ride A Fish client ready; waiting for the sea server.')

@@ -43,7 +43,7 @@ class BillboardDisplay {
     this.box(0, -.226, .537, .002, HEADER, -.003)
     this.text(TITLE, 0, .254, .537, .046, 6.5, HEADER, TextAlignMode.TAM_MIDDLE_CENTER)
     const widths = [.157, .223, .157]
-    const headings = ['Rank #', 'Player', 'Size']
+    const headings = ['RANK', 'Player', 'Size']
     let left = -.2685
     this.columns = widths.map((width, index) => {
       const x = left + width / 2

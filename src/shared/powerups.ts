@@ -4,7 +4,7 @@ export const SHIELD_POWERUP = 0
 export const SPEED_POWERUP = 1
 export const SHIELD_DURATION = 30
 export const BOOST_DURATION = 20
-export const BOOST_MAX_MULTIPLIER = 50 / 30
+export { BOOST_MAX_MULTIPLIER } from './swimSpeed'
 export const POWERUP_RESPAWN_SECONDS = 10
 export const POWERUP_MODELS = ['assets/Models/azure-shield-100kb.glb', 'assets/Models/chili-speedbooster.glb']
 // The mobile preview has no runtime Draco decoder.

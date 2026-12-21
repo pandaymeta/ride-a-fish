@@ -15,6 +15,9 @@ const contactPose = Schemas.Map({ x: Schemas.Float, y: Schemas.Float, z: Schemas
 const food = Schemas.Array(Schemas.Map({ id: Schemas.Int, x: Schemas.Float, z: Schemas.Float }))
 const powerups = Schemas.Array(Schemas.Map({ id: Schemas.Int, kind: Schemas.Int, x: Schemas.Float, z: Schemas.Float }))
 const sizeRows = Schemas.Array(Schemas.Map({ name: Schemas.String, size: Schemas.Int }))
+const chaseTarget = Schemas.Optional(Schemas.Map({
+  address: Schemas.String, x: Schemas.Float, y: Schemas.Float, z: Schemas.Float
+}))
 const mythicResult = Schemas.Optional(Schemas.Map({
   second: Schemas.Int64, winner: Schemas.String, winnerName: Schemas.Optional(Schemas.String),
   species: Schemas.Optional(Schemas.Int)
@@ -42,7 +45,10 @@ export const room = registerMessages({
   mountResult: Schemas.Map({ request: Schemas.Int, status: Schemas.String, runId: Schemas.String }),
   leave: Schemas.Map({ fishId: Schemas.Int }),
   jump: Schemas.Map({ fishId: Schemas.Int }),
-  eaten: Schemas.Map({ eventId: Schemas.String, byShark: Schemas.Boolean }),
+  toggleChaseCrown: Schemas.Map({ runId: Schemas.String, fishId: Schemas.Int, requestId: Schemas.String }),
+  eaten: Schemas.Map({
+    runId: Schemas.String, tick: Schemas.Int, fishId: Schemas.Int, owner: Schemas.String, eventId: Schemas.String, byShark: Schemas.Boolean
+  }),
   resolveRevival: Schemas.Map({ eventId: Schemas.String, choice: Schemas.Int }),
   revivalResult: Schemas.Map({ eventId: Schemas.String, status: Schemas.String,
     cash: Schemas.Int, cashRevision: Schemas.Int, mass: Schemas.Int }),
@@ -62,15 +68,15 @@ export const room = registerMessages({
   }),
   snapshot: Schemas.Map({
     runId: Schemas.String, tick: Schemas.Int, serverSecond: Schemas.Int64, fish: Schemas.Array(fish),
-    food, powerups, mythicResult
+    food, powerups, mythicResult, chaseTarget
   }),
   swimmerUpdate: Schemas.Map({
     runId: Schemas.String, tick: Schemas.Int, serverSecond: Schemas.Int64, baseTick: Schemas.Int,
-    fish: Schemas.Array(fish), mythicResult
+    fish: Schemas.Array(fish), mythicResult, chaseTarget
   }),
   snapshotPart: Schemas.Map({
     runId: Schemas.String, tick: Schemas.Int, serverSecond: Schemas.Int64, index: Schemas.Int, total: Schemas.Int,
-    fish: Schemas.Array(fish), food, powerups, mythicResult
+    fish: Schemas.Array(fish), food, powerups, mythicResult, chaseTarget
   }),
   profile: Schemas.Map({
     mountSizes: Schemas.Array(Schemas.Int), equippedMount: Schemas.Int, mountRevision: Schemas.Int,
@@ -99,9 +105,11 @@ export interface FishState {
 export interface FoodState { id: number; x: number; z: number }
 // Winner matches the rider's owner ID. Only winnerName is for display. An empty ID means escape.
 export interface MythicResult { second: number; winner: string; winnerName?: string; species?: number }
+export interface ChaseTarget { address: string; x: number; y: number; z: number }
 export interface ArenaSnapshot {
   runId: string; tick: number; serverSecond: number
   fish: FishState[]; food: FoodState[]; powerups?: PowerupState[]; mythicResult?: MythicResult
+  chaseTarget?: ChaseTarget
 }
 export interface SnapshotPart extends ArenaSnapshot { index: number; total: number }
 export interface Progress {

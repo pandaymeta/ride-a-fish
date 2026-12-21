@@ -40,6 +40,7 @@ export class FishIntroduction {
   get completed(): boolean { return this.seen }
   get busy(): boolean { return this.fishId !== undefined }
   get blocking(): boolean { return this.busy || this.clock < this.releaseUntil }
+  get hidesAvatars(): boolean { return this.camera.hidesAvatars }
 
   constructor(private readonly view: ArenaView) {
     // Prepare the text before approaching the fish instead of creating it during the camera blend.

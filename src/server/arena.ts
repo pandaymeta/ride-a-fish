@@ -1,6 +1,7 @@
 import { rollDangerSpecies, rollSafeSpecies, selectStockedAnchors } from './fishSpawns'
 import { isWildMythic, MYTHIC_INTERVAL, MYTHIC_DURATION, MYTHIC_SLOT } from '../shared/mythic'
 import { mythicBodyContact } from '../shared/fishContactGeometry'
+import { riderBodiesWithinDistance, riderDistancePose, type RiderDistancePose } from '../shared/pvpDistance'
 import { swimMythic } from './mythicSwim'
 import { chooseDockSeaPoint } from './tutorialSpawns'
 import { foodOutsideDock } from './foodClearance'
@@ -59,7 +60,7 @@ export type ArenaEvent =
   | { type: 'sharkChase'; owner: string; fishId: number }
   | { type: 'catch'; owner: string; species: number; mass: number }
   | { type: 'end'; owner: string; reason: string }
-  | { type: 'eaten'; owner: string; eater: string; eventId: string; byShark: boolean; byMythic: boolean; mass: number }
+  | { type: 'eaten'; owner: string; eater: string; fishId: number; eventId: string; byShark: boolean; byMythic: boolean; mass: number }
   | { type: 'growth'; owner: string; mass: number; checkpoint?: boolean }
   | { type: 'parked'; owner: string; mass: number; skin: number }
   | { type: 'pickup'; owner: string; coins: number; pickup: Omit<PickupNotice, 'cashTotal' | 'cashRevision'> }
@@ -73,7 +74,9 @@ export class Arena {
     this.events.push({ type: 'sharkChase', owner: rider.owner, fishId: rider.id })
   })
   private sharkContact = new SharkContact()
+  private sharkActiveTick = 0
   private readonly zoneTriggers = new Map<number, OceanZoneTrigger>()
+  private pvpPoses = new Map<number, { pose: RiderDistancePose; protected: boolean }>()
   private nextId = 1
   private nextFoodId = 0
   private pickupSequence = 0
@@ -250,7 +253,8 @@ export class Arena {
     const { eater, prey, tick } = report
     const rider = this.getMount(owner), shark = this.fish.get(eater)
     if (!rider || rider.id !== prey || rider.boardState !== 2 || !rider.tracking || !shark || !isShark(shark)) return
-    if (tick > this.tick || tick < this.tick - 20 || rider.mass >= shark.mass) return
+    // A touch from the idle window can arrive after the shark wakes up.
+    if (tick < this.sharkActiveTick || tick > this.tick || tick < this.tick - 20 || rider.mass >= shark.mass) return
     if (rider.tutorialProtected || rider.shield > 0 || rider.powerShield > 0 || shark.shield > 0 || !withinSharkBoundary(rider)) return
     this.sharkContact.confirm(this.time, shark, rider, report)
   }
@@ -298,7 +302,10 @@ export class Arena {
         if (f.boardState === 1 && this.time >= f.boardingUntil) f.boardState = 0
         continue
       }
-      f.shield = Math.max(0, f.shield - dt)
+      if (f.shield > 0) {
+        f.shield = isShark(f) ? Math.max(0, this.sharkActiveTick - this.tick) * ARENA_TICK_SECONDS
+          : Math.max(0, f.shield - dt)
+      }
       // Only riders collect food.
       if (!f.owner || !f.tracking) continue
       this.eatFood(f)
@@ -313,25 +320,39 @@ export class Arena {
     // comparisons so a busy dock does not multiply every swimmer's bite checks.
     const ordered = list.filter(f => !f.owner || (f.boardState === 2 && f.tracking))
       .map(f => ({ ...f })).sort((a, b) => b.mass - a.mass || a.id - b.id)
+    const previousPvpPoses = this.pvpPoses
+    this.pvpPoses = new Map()
+    for (const fish of ordered) {
+      if (!fish.owner || fish.shield > 0 || this.zoneTriggers.get(fish.id)?.zone !== DANGER_ZONE) continue
+      this.pvpPoses.set(fish.id, { pose: riderDistancePose(fish, this.tick), protected: fish.tutorialProtected || fish.powerShield > 0 })
+    }
     for (const eater of ordered) {
       const predator = isShark(eater)
       const mythic = isWildMythic(eater)
       if ((!eater.owner && !predator && !mythic) || !eater.tracking || !this.fish.has(eater.id)) continue
       for (const prey of ordered) {
         if (eater.id === prey.id || !this.fish.has(prey.id) || eater.mass <= prey.mass) continue
-        // Both players must be in Danger Zone. Never allow a bite across the safe boundary.
-        if (eater.owner && prey.owner && (this.zoneTriggers.get(eater.id)?.zone !== DANGER_ZONE
-          || this.zoneTriggers.get(prey.id)?.zone !== DANGER_ZONE)) continue
         if ((predator || mythic) && (!prey.owner || !withinSharkBoundary(prey))) continue
         if (prey.owner && (prey.boardState !== 2 || !prey.tracking)) continue
         const preyIsShark = isShark(prey)
         if (preyIsShark && prey.shield > 0) continue
         // Entry grace blocks PvP both ways. A collected shield protects its holder, who can still eat unshielded prey.
         if (prey.owner && (prey.tutorialProtected || eater.shield > 0 || prey.shield > 0 || prey.powerShield > 0)) continue
-        const touching = mythic ? mythicBodyContact(eater, prey, this.tick)
-          : predator ? this.sharkContact.canBite(this.time, eater, prey)
-          : prey.trail ? roamingCatchContact(eater, prey, this.tick) || prey.trail.matches(this.tick, eater, prey, this.sharkContact)
-          : fishInEatingContact(eater, prey)
+        let touching: boolean
+        if (eater.owner && prey.owner) {
+          // Both current poses must be in Danger Zone. Only sweep a pair whose
+          // preceding poses also allowed PvP.
+          const a = this.pvpPoses.get(eater.id), b = this.pvpPoses.get(prey.id)
+          if (!a || !b) continue
+          const previousB = previousPvpPoses.get(prey.id)
+          touching = riderBodiesWithinDistance(a.pose, b.pose, previousPvpPoses.get(eater.id)?.pose,
+            previousB?.protected === false ? previousB.pose : undefined)
+        } else {
+          touching = mythic ? mythicBodyContact(eater, prey, this.tick)
+            : predator ? this.sharkContact.canBite(this.time, eater, prey)
+            : prey.trail ? roamingCatchContact(eater, prey, this.tick) || prey.trail.matches(this.tick, eater, prey, this.sharkContact)
+            : fishInEatingContact(eater, prey)
+        }
         if (!touching) continue
         this.fish.delete(prey.id)
         this.zoneTriggers.delete(prey.id)
@@ -347,7 +368,7 @@ export class Arena {
         }
         // Player catches pay coins too, without adding a wild species to the Index.
         if (prey.owner && eater.owner) this.pickup(live, 2, prey.id, -1, prey.x, prey.z, prey.mass, prey.mass)
-        if (prey.owner) this.events.push({ type: 'eaten', owner: prey.owner, eater: eater.owner,
+        if (prey.owner) this.events.push({ type: 'eaten', owner: prey.owner, eater: eater.owner, fishId: prey.id,
           eventId: this.session + ':eaten:' + prey.id, byShark: predator, byMythic: mythic, mass: prey.mass })
         if (prey.owner) this.events.push({ type: 'end', owner: prey.owner,
           reason: predator ? 'The Hammerhead Shark ate you. Your cash and discoveries are safe.'
@@ -477,7 +498,11 @@ export class Arena {
     const [min, max] = NPC_SIZE_RANGES[SPECIES[species].rarity]
     const mass = predator ? this.sharkSpawnMass() : min + Math.floor(Math.random() * (max - min + 1))
     const point = { x: anchor.x, z: anchor.z }
-    if (predator) this.sharkBrain.reset()
+    if (predator) {
+      this.sharkBrain.reset()
+      // Start the full idle window on the spawn tick, including after a delayed respawn.
+      this.sharkActiveTick = this.tick + Math.ceil(SHARK_RULES.spawnProtection / ARENA_TICK_SECONDS)
+    }
     if (roaming) constrainSharkToWater(point)
     const id = this.nextId++
     const fish: Fish = { id, owner: '', species, skin: 0, slot: anchor.slot,
