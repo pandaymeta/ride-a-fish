@@ -36,3 +36,15 @@ dist/
 
 # Local SDK diagnostics
 .dcl-sdk-reports/
+
+# Local V0 review and licensed / provenance-pending media.
+/release-review/
+/assets/Models/KOFTE/
+/assets/Images/KOFTE/
+/assets/Images/ui/book/fish-atlas-*.png
+/assets/Images/ui/book/fish-silhouettes-uniform.png
+/assets/Images/ui/book/fish-*-uniform.png
+/assets/Audio/gameplay-sfx/09-quest-single-stroke.ogg
+/assets/Audio/gameplay-sfx/1[4-9]-*.ogg
+/assets/Audio/gameplay-sfx/2[01]-*.ogg
+/assets/Images/rounded-rainbow-foam.png

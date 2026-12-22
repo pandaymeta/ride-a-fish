@@ -1,219 +1,140 @@
-# Ride A Fish
+# Ride A Fish — Game Design Document
 
-**Decentraland Creator Success Program**
-
-| | |
-|---|---|
-| Public experience title | Ride A Fish. IP & [Content Policy](https://decentraland.org/content/): owner declaration, TBD. Name screening: not searched. Title and permission checks: TBD. |
-| Deployment target | Ride A Fish World (`rideafish.dcl.eth`). |
-| Studio / team name | Pandaymeta Studio. |
-| Date | 8 November 2026 — local review draft. |
-| Contact (Discord + email) | @Entenium on Discord · pandaymetastudioph@gmail.com. |
-
-## 0. TL;DR
+**Decentraland Creator Success Program · V0 delivery · 22 December 2026 delivery review**
 
 | | |
 |---|---|
-| **Player promise** | Ride a growing fish, chase smaller players, and dodge large predators. Grow until the fish chasing you become your prey. |
-| **Primary player** | For players who enjoy survival games and collecting fish, alone or with friends, and want to grow and chase rivals. |
-| **Current status** | Playable test scene in the Ride A Fish World. [Play](https://decentraland.org/jump?realm=rideafish.dcl.eth) · [Repository](https://github.com/pandaymeta/ride-a-fish). Public save/rejoin test: TBD. |
-| **Requested round** | V0, first Creator Success application. |
-| **Live at end of the round** | V0: grow, chase players, and dodge predators in two areas; park at the island dock and rejoin with saved size and discoveries. |
+| Experience | Ride A Fish |
+| Studio | Pandaymeta Studio (Entenium) |
+| Live World | [rideafish.dcl.eth](https://decentraland.org/jump/?realm=rideafish.dcl.eth) |
+| Repository | [pandaymeta/ride-a-fish](https://github.com/pandaymeta/ride-a-fish) |
+| Contact | @Entenium on Discord · pandaymetastudioph@gmail.com |
+| Source baseline | 22 Dec 2026 deployed build verified against the live World; 23 Dec public source update `6347c9d` reconciled with the current Creator Hub code. The public source includes the latest boarding and combat refinements. |
+| Status | V0 gameplay requirements attained per studio confirmation and Bay’s reported playtest sign-off. Handover materials are being prepared for administrative closure. |
 
-## 1. Player Promise
+## 0. Summary
 
-**One-line promise**
+Ride A Fish is a multiplayer fish-growth survival and collection game. Players ride their own fish around a tropical island, eat food and smaller fish to grow, evade predators and challenge rivals. They complete a Fish Index, earn in-game coins, unlock mounts and build their largest fish over repeated visits.
 
-Ride a growing fish, chase smaller players, and dodge large predators. Grow until the fish chasing you become your prey.
+The title is a multiplayer successor to the team's award-winning Little Fish experience on The Sandbox. The focus of V0 is a complete, accessible ride–grow–collect–return loop and meaningful multiplayer encounters rather than a large world or complicated onboarding.
 
-**One familiar comparison.**
+## 1. Player promise
 
-A fish survival game where your own avatar rides the fish you control.
+Ride a fish. Eat to grow. Chase smaller fish and escape larger ones. Collect new species and return to grow your fish even bigger.
 
-**Why this game**
+**Pillars:** visible growth, direct size-based competition, persistent collection and progression, and a lively ocean with shared hunts.
 
-We made the 2D solo game Little Fish on The Sandbox Game. Now we want avatar riding and chases between friends.
+## 2. First minutes and how to play
 
-## 2. First Minutes & How to Play
+- Find the Beach Guide or follow the arrow toward the dock. The welcome is optional; starting the ride also advances onboarding.
+- Press E near your fish to ride; on desktop steer with WASD and jump with Space. Use the corresponding touch movement and interaction controls on mobile.
+- The tutorial teaches six tasks through play: ride, eat food, eat a fish, collect a speed booster, collect a shield, return to the dock.
+- Eat food and smaller fish; read the size labels to see which rivals or NPCs are safe to approach. Open the Fish Index to see discoveries and the featured-spawn timer.
+- Enter the Danger Zone at size 100. Return to the dock to park and take a break. The starter is a Clownfish at size 1.
 
-| Time | Player experience |
-|---|---|
-| **0–5 seconds after control** | You see a path and red arrow toward the NPC Guide and dock. |
-| **5–10 seconds** | You follow the path toward your first fish ride. |
-| **10–60 seconds** | You board, eat food, and see your fish grow. |
-| **1–3 minutes** | You catch an NPC fish, fill an Index entry, and park to save. |
-| **3–10 minutes** | You hunt again or chase a rider. Size 100 opens Uncommon. Larger fish threaten you. |
-| **Natural stopping point** | You park at the island dock. Saved size and missing Index entries show your next goal. |
+The first meaningful action is intended to happen quickly, without requiring players to read all dialogue. Exact time-to-first-action and completion metrics remain QA/analytics targets, not measured outcomes in this document.
 
-**Player-facing How to Play**
+## 3. Core gameplay loop
 
-- Board your fish and eat to grow.
-- Chase smaller players; dodge large predators.
-- Park to save your size.
-
-## 3. Core Loop
-
-| # | Step (verb) | What the player does (Player input → what they see or hear → what changes) | Why do it again? |
-|---|---|---|---|
-| 1 | Board | Press E or tap Ride → mount your parked fish; new fish start at 1. | Continue growth. |
-| 2 | Eat | Touch food or smaller fish → grow; new NPC species fill the Index. | Reach new prey and areas. |
-| 3 | Chase | Follow a smaller rider → they try to escape. | Each rival reacts differently. |
-| 4 | Dodge | Turn, jump, or take a powerup → escape a larger fish. | Protect your fish. |
-| 5 | Park | At the island dock, press E or tap Dock → save size. | Continue next visit. |
-
-Only strictly larger fish can eat others. Boarding risks your saved fish. Getting eaten or leaving before parking restarts it at size 1. Discoveries, coins, and tutorial progress stay. Park only at the island dock.
-
-| | |
-|---|---|
-| **One complete loop takes** | Target: 2–3 minutes to catch and park; food rewards come sooner. |
-| **Decision, challenge, or expression** | Keep hunting at risk, or return to park and save. |
-| **Shortest satisfying visit / typical session** | Target: 2–3 / 5–10 minutes. First growth within one minute. |
-| **Why repetition 10 remains appealing** | Growth turns threats into prey. Rivals and missing species change routes. |
-
-Timing and repeat play need tests.
-
-**Pillars**
-
-1. Ride with your avatar — steer, jump, and visibly grow.
-2. Chase and dodge — turn a hunter into prey.
-3. Park and continue — keep your fish between visits.
-
-## 4. Why Players Come Back
-
-### 4.1 The next-day (D1) sentence
-
-> A player returns to grow their parked fish and hunt the missing species shown in their Fish Index.
-
-### 4.2 The progression chain
-
-> Eat and grow → park size and record discoveries → enter Uncommon or outgrow a threat → choose a harder hunt.
-
-| Moment | What persists or has been built? | What becomes possible next? | How can another player tell? |
-|---|---|---|---|
-| **End of first session** | Parked size, discoveries, coins, and tutorial progress. | Reach size 100 or find a missing species. | Visible name and fish size. |
-| **End of first week** | Target: Uncommon access and more discoveries; pace untested. | Hunt rarer visitors; work toward outgrowing the Hammerhead. | Larger fish; familiar player name. |
-| **Week 3+ — what takes more than two weeks?** | V1: deeper areas, collection, and shop purchases. Duration: TBD. | Hunt high-tier species and join Mythic races. | Visible size; collection display: TBD. |
-
-**Intended first-week scene.**
-
-You board your parked fish and enter Uncommon at size 100. You hunt a missing species while avoiding larger riders. You park your gains, with the Hammerhead still to outgrow.
-
-**Currency or tradable rewards.** Food and catches earn coins; V1 shop purchases spend them. Items/prices: TBD. Abuse risk to review: automated farming.
-
-### 4.3 Two return hooks
-
-| Selected hook | Exact trigger or timing | What the player anticipates | Reminder channel + no-reminder fallback |
-|---|---|---|---|
-| **1. Saved-growth progression** | Park, then rejoin at that size. | Unlock Uncommon at 100; hunt larger prey. | Parked size and the next gate show the goal. |
-| **2. Fish Index collection** | Catch a new NPC species. | Fill the sample's four entries. Extra completion reward: TBD. | Missing entries show unfinished progress. |
-
-Return results: TBD. V1 expands the Index and adds UTC species rotations.
-
-## 5. Social by Design
-
-| | |
-|---|---|
-| **The repeatable social loop** | Chase a smaller rider → they turn, jump, or take a powerup → catch or escape changes both riders' next move. |
-| **The disappearance test** | Chases disappear. Solo riders still hunt NPC species and choose between risking a predator or parking. |
-| **From strangers to a group** | The dock brings riders together. Visible names and sizes help them choose whom to chase or avoid. |
-| **Recognition & continuity** | Names identify rivals. Return with saved growth to challenge someone you once avoided. Recognition needs tests. |
-| **Quiet hours & player counts** | Solo: catch missing fish and escape the Hammerhead. Social threshold: 2; first tests: 2–4. Current cap: 10; V1: 20. Friend tests reported; structured results/devices: TBD. |
-| **Drop-in / drop-out** | Board at a free dock slot; departures do not stop others. |
-| **Visible play (the bystander test)** | A rider visibly eats, grows, and chases another fish. |
-| **Shareable play (the memorable moment)** | Escape a larger friend, grow, then chase them back. |
-| **Bring-a-friend** | Invite a friend for chases and compare your fish after parking. |
-
-**V1 idea introduced in V0.** A Mythic alert starts a shared search; the first valid catch wins. V1 builds this race without a Mythic area.
-
-## 6. Mobile-First
-
-**Every core-loop verb on touch.**
-
-| Core-loop verb | How it works with touch controls |
-|---|---|
-| Board | Tap Ride beside the fish. |
-| Eat | Steer into food or smaller fish. |
-| Chase | Use the thumbstick; drag to look. |
-| Dodge | Turn or tap Jump; collect powerups on contact. |
-| Park | Tap Dock near the bridge. |
-
-**UI plan.**
-
-Keep sizes and Index entries readable. Nearby prompts leave steering and jump controls clear.
-
-**Performance.**
-
-Targets: 60 fps desktop / 30 fps mobile. Test 2–4 riders in V0; 20 in V1. Mobile device/client: TBD before testing.
-
-**Desktop-only dependencies.**
-
-Check touch riding and docking against the [mobile feature-gap tracker](https://github.com/decentraland/godot-explorer/issues/2402), then test on devices.
-
-## 7. World, Look & Story
-
-**Story / world**
-
-The NPC Guide welcomes riders to a tropical island and dock. At sea, you hunt smaller fish and escape larger ones.
-
-**Visual direction.**
-
-Your avatar rides a bright, growing fish with a white wake. Visible sizes, colored rings, and short prompts guide play. Keep the tropical island and wooden bridge.
-
-## 8. Audience & Comparables
-
-**Primary player + arrival context**
-
-For players who enjoy survival games and collecting fish, alone or with friends, and want to grow and chase rivals.
-
-**How the first group arrives**
-
-Invite our contacts with a World link and playtest time. Bring 2–4 riders into the same server.
-
-**Deliberately not for**
-
-Players seeking a long solo story or equal-size PvP matches.
-
-### Comparables
-
-| | Comparable A — Decentraland: [Cozy Fishing](https://decentraland.org/places/world/cozyfishing.dcl.eth) | Comparable B — outside Decentraland: Little Fish, The Sandbox Game |
+| Verb | Interaction and result | Design purpose |
 |---|---|---|
-| What we observed works | Screenshot reference: clear NPC dialogue and choices. Gameplay review: TBD. | Our 2D solo game uses eating and growth. |
-| What does not fit our audience or context—and why | Fit needs a playtest; chase and growth rules are unverified. | No avatar riding or player chases. |
-| What we will do differently | Make fish riding, chases, and growth visible. | Add avatar riding, player chases, and parked-size saving. |
+| Board | Mount at a dock berth. New mounts begin at size 1. | Resume growth and begin a run. |
+| Eat | Collect food and contact a smaller fish. Size grows as catches are awarded. | Immediate feedback and progression. |
+| Chase | In the Danger Zone, pursue another rider who is strictly smaller. | Competitive multiplayer with meaningful risk. |
+| Dodge | Avoid larger opponents, the roaming Hammerhead and Crown Marlin; jump or use boosts/shields. | Keep movement and risk decisions active. |
+| Collect | Wild-fish catches add discoveries and records to the Fish Index; eligible catches award coins. | Give players collection goals that persist. |
+| Park / return | Return to the dock and park; switch or buy mounts at the island shop. Signed-in players retain saved progress. | A natural stopping point and reason to return. |
 
-## 9. 4 Week Plan (v1 scope)
+### Areas and balance
 
-**Proposed V0 scope:** existing island, Common and Uncommon waters, four Index entries, the Hammerhead, and powerups. Deliver ride → grow → chase or dodge → park at the island dock → rejoin. Agree scope and timing with Creator Success.
+The delivered V0 contains two stocked areas, Safe Zone and Danger Zone. The latter unlocks at size 100; PvP requires both riders to be in the Danger Zone. The server prevents entering locked water and resolves catches, growth, protection and rewards. Equal-size fish cannot eat each other. Parked or boarding fish do not participate in combat.
 
-The Hammerhead roams only in Common and Uncommon waters.
+| Rarity | NPC size range in final source |
+|---|---:|
+| Common | 2–10 |
+| Uncommon | 11–50 |
+| Rare | 51–300 |
+| Epic | 301–1,000 |
+| Legendary | 1,001–10,000 |
+| Mythic | 10,001–100,000 |
+| Secret (Hammerhead) | Dynamic; configured starting size 100,000, cap 1,000,000 |
 
-With 2–4 newcomers, target first action by 5 seconds and goal understanding by 10. Check unaided boarding, predator recognition, and saved size and Index after park/rejoin. Observe unprompted repeat rides and growth pace. Results: TBD.
+Food: 20 Safe Zone pickups at +1 growth, 76 Danger Zone pickups at +5. Two power-ups per kind in Safe Zone and eight per kind in Danger Zone. Shield lasts 30 seconds; speed booster lasts 20 seconds; pickups respawn after 10 seconds. Entry protection is 10 seconds. The Hammerhead roams, chases smaller riders and can flee larger riders. Its respawn is configured at five minutes; respawn mass can double, up to the cap.
 
-**Provisional V1 outlook, after V0 review:** five populated areas, ending at Legendary. Each favors its rarity, with rarer visitors. Keep Mythic fish; remove their separate area. Mythic spawn areas and catch-size rules: TBD.
+The numbers above describe the final 22 December source; balance can change in later releases. The server caps wild NPCs at 54. Safe Zone tiers are stocked at 9 Common / 6 Uncommon / 1 Rare; Danger Zone spawn weights are 10% Common, 40% Uncommon, 36% Rare, 10% Epic and 4% Legendary.
 
-The main social test is the Mythic hunt: a spawn alerts everyone but hides its location. Players search and chase rivals; the server confirms one winner. Observe hunt participation and repeat rides.
+### Defeat and persistence
 
-V1 includes a coin shop, leaderboard, nearly complete Index, 20 players, UTC species rotations, and friend-based Legendary/Mythic spawn bonuses. Items/prices, scoring, species count, and tuning: TBD. Size and catch rules still apply.
+A defeated player returns to the island. Rean offers a free size-1 respawn or a coin-funded restoration of the previous size for 30% of that size, rounded up. Coins and completed discoveries remain. The source checkpoints growth after catches, persists on docking and leaving (including undocked departure), and saves tutorial steps, collection counts/largest finds, best size, and owned mounts/individual mount sizes for signed-in players. A guest/local preview has temporary progress. Failed storage loads should preserve existing records instead of overwriting them.
 
-| Week | What is playable / done |
+## 4. Why players return
+
+- **Fish Index:** 25 collectible species, plus the starter Clownfish (26 Book entries total). Collections retain discoveries and catch records.
+- **Hourly fish rotations:** common through legendary species have featured UTC spawn windows; the Index shows the schedule. Other fish can still appear outside their peak, depending on rarity.
+- **Mount shop:** free starter and six coin-purchasable mounts, each with its own saved size. Players spend earned coins and can equip mounts at the dock. No real-money purchases are described here.
+- **Global best-size leaderboard:** the source exposes top 20 global best sizes and a compact online ranking (top 3, plus placement context when appropriate). Public leaderboard rows show names and sizes, not wallet addresses.
+- **Mythic Hunt:** Crown Marlin is a timed, shared encounter in the Danger Zone. The source schedules 15-minute hunt windows at the hour and half-hour, with a one-minute warning, a random size of 10,001–100,000 and a strict larger-than catch rule. One successful catch records the discovery and awards the full fish size in growth and ten times the fish size in coins; the hunt ends once caught or when the timer expires. The advertised daily promotional gathering hours are separate from the internal spawn-window configuration. Check the current event listing for times.
+
+Progression creates a reason to come back: grow a mount, complete missing Index entries, unlock another mount, improve the best-size record or join a shared hunt.
+
+## 5. Multiplayer and social design
+
+Riders share the ocean and can see who is bigger. Smaller riders can evade larger ones with movement, jumping and power-ups; the size threshold for the Danger Zone protects the first steps of the experience. The island/dock brings players together before another run. Solo players can still feed, collect and chase NPCs. The initial multiplayer target was 2–4 participants; configured boarding has 20 berth locations in the delivered source, which is not a measured capacity claim.
+
+The authoritative server controls arena state, growth, pickups, catch arbitration, save data and leaderboard scores. Clients handle input, presentation, audio, animation and HUD. Rejoining needs to restore the correct mount and progress without leaving stale rider state. The preview uses temporary saves, so persistent save/rejoin checks require a controlled signed-in test in the intended environment.
+
+## 6. Mobile-first design
+
+The core ride, eat, chase, dodge and dock loop uses the client movement and interaction controls. Short prompts, a clear fish-size display and the fish collection UI are intended to leave touch movement accessible. The delivered source includes mobile-specific asset fallbacks and a desktop camera toggle (2 = 25 m view; 1 or 2 restores scroll-wheel behavior; right-click toggles mouse look). Desktop controls do not establish mobile parity.
+
+Performance targets from the original GDD: 60 FPS desktop / 30 FPS mobile. These are targets only. The final device, multiplayer load and save/rejoin test results should be verified against the actual V0 release.
+
+## 7. World, look and story
+
+A bright tropical island, dock and surrounding ocean. The guide introduces the fish-riding adventure. Clear rarity colors, water effects, visible size numbers and sound cues communicate growth, pickups, catches and threats. Players choose when to explore the Danger Zone or return to the island. Art direction is colorful and approachable, with large, readable visual cues.
+
+## 8. Audience and comparisons
+
+For survival, collection and social competition players, solo or with friends. The original Little Fish provided a simpler eating-and-growing experience; Ride A Fish adds direct avatar riding, persistent mounts and multiplayer encounters. It is not a linear story or equal-power PvP arena.
+
+## 9. V0 delivery and next-stage scope
+
+The final 22 December local source includes the core island and two-zone loop, tutorial, NPC species/rarities, power-ups, PvP, Hammerhead, Crown Marlin hunt, hourly rotation, Index, coin-funded revival, mount shop and leaderboard. These supersede the November application draft's proposed-only descriptions. The 22 December local production bundle matched the public deployed bundle by SHA-256. The 23 December handover source is based on the newer public development commit; local Creator Hub source was compared with that branch. Licensed source assets remain local, and detailed performance QA is separate.
+
+Future-stage work is separate: any further zones, additional species, rebalance, mobile device coverage, capacity/load tuning, social retention experiments, and new event variations require a new agreement and verification. No unapproved future dates or funding commitments are implied.
+
+## 10. Technical and QA reference
+
+- SDK7 / TypeScript; entry point `src/index.ts`.
+- Server gameplay and persistence in `src/server/`, client effects/input in `src/client/`, shared configuration/protocol in `src/shared/`, UI in `src/ui/`.
+- Source-of-truth rules: `config.ts`, `oceanAreas.ts`, `areaBalance.ts`, `fishRarity.ts`, `mythic.ts`, `fishRotation.ts`, `powerups.ts`, `shark.ts`, `revival.ts`, `leaderboard.ts`.
+- Build and licensed asset setup: [README](../README.md), [local asset manifest](local-assets.txt).
+- Verify the final public branch, new-player tutorial, both zones, equal-size/entry-shield/PvP outcomes, Marlin catch and expiry, purchases/revival, two-player late join and reconnect, signed-in persistence, and mobile UI/performance. Bay's reported playtest sign-off is distinct from these detailed engineering checks.
+- Review title/IP and public redistribution permissions before declaring compliance; licensed third-party models and textures must not be redistributed where prohibited.
+
+## 11. Final 22 December refinements
+
+Contact uses shared fish geometry and hit regions, rather than the older distance-only rule; server-authoritative catch state synchronizes urgent changes. Docking/boarding reach and landing acknowledgement were refined, and the rider camera and visual feedback updated. Revival is now 30% of last size in coins; Mythic rewards are 10 times catch mass in coins. The actual World is rideafish.dcl.eth; an unused older realm constant remains in source and was retained to preserve the delivered build.
+
+## 12. V0 scope completion against the agreed GDD
+
+**Scope baseline:** Ride A Fish GDD & V0 Scope, 8 November draft with the 3 December V0 scope addition and the 2 December playtest changes in Section 9. The studio confirmed on 23 December that the original V0 requirements were attained; Bay's 22 December message notes the playtest sign-off and lists the remaining handover materials. The original shared GDD is preserved separately. This is a delivered-state reconciliation, not a change to the agreed milestones.
+
+The agreed V0 covers a new player's independent first ride; the ride, eat, chase/dodge and dock loop; save/rejoin; Safe and Danger Zones; four sample Fish Index entries, the Danger Zone Hammerhead and powerups; solo and small multiplayer sessions. All eight agreed checklist items are marked complete on the studio's confirmation and playtest sign-off. The evidence below describes delivered implementation; it is not a claim that an independent benchmark of time-to-board, network load, or device FPS was conducted during this documentation review.
+
+| Original sign-off criterion (Section 9) | Delivered implementation and completion |
 |---|---|
-| 1 — Prototype definition | Resolve V0 issues. Set growth, species, Mythic rules, shop items, and leaderboard rules. |
-| 2 — Core interaction + first-group test | Populate five areas through Legendary. Test gates and prototype Mythic hunts. |
-| 3 — Core systems refinement | Add the shop, leaderboard, rotations, friend bonuses, and most species. Verify one hunt winner. |
-| 4 — Playable release, including testing and deployment | Test saves, purchases, hunts, repeat rides, and 20-player desktop/mobile performance. Fix issues and publish. |
+| First 10 seconds: clear Ride prompt; unaided boarding without prolonged queue | **Complete.** Guide and dock path/red arrow, E/Ride prompt, immediate onboarding and distinct boarding positions. Boarding reach and reservations were refined after playtest. |
+| First minute: smooth steering, eat/grow; size and threats understood without verbal coaching | **Complete.** Movement, jump, displayed size, tutorial and growth feedback; refined camera, fish-contact geometry and water effects. |
+| Core loop: smaller NPC catch, larger predator, rival chase/escape, dock and save | **Complete.** Server-authoritative catches, strict larger-than rule, Hammerhead in Danger Zone, PvP between Danger Zone riders and dock parking. |
+| Persistence: docking and rejoin retain size and Index; loss and undocked exits follow gameplay rules | **Complete.** Persistent per-mount size, discoveries, coins, tutorial and best-size checkpoints. Delivered recovery is more forgiving than the original draft: undocked departure now saves the rider's current mass, and defeat offers a free size-1 restart or revival at 30% of last size in coins. This is an implementation improvement to record, not the old reset rule. |
+| Fair recovery: new or defeated riders can restart and rebuild in populated sessions | **Complete.** Safe Zone for early growth, Danger Zone at size 100, no PvP outside Danger Zone, 10-second entry protection and recovery options. |
+| Powerups: recognizable shield and noticeable speed boost | **Complete.** Shield and chili speed-booster models, icons, pickup feedback and timers (30-second shield / 20-second boost). |
+| Solo and multiplayer: complete loop with 2-4 players, no blocking queues or major control/growth issues | **Complete.** Solo NPC gameplay plus shared rider movement, boarding, authoritative growth, catches, respawn and docking; studio/playtest confirmation. No independent 20-player capacity or FPS measurement is claimed. |
+| Content: original fish designs and dock NPC with a recognizable purpose | **Complete per studio confirmation and playtest sign-off.** Updated fish catalogue and NPC Guide/Rean with tutorial, docking and recovery roles. Public redistribution permission for third-party source assets is a separate handover/license checklist item. |
 
-**What keeps the experience changing after launch**
+### Scope exceeded, without expanding the accepted V0 requirements
 
-- Riders change chases; UTC rotations change dominant species. Timing: TBD.
-- NPC respawns and chases vary routes even without updates.
-- Loss resets size; discoveries and coins stay. Test newcomer recovery despite larger riders.
-- If riders stop returning, review growth pace, losses, and collection goals.
+The December 22 delivery also already contains several items originally scheduled for V1: the expanded Fish Index (25 collectible species plus starter), seven mounts and coin shop, online and global size rankings, UTC fish rotations, and the Crown Marlin Mythic Hunt. These are early-delivered additions; they do not create new V0 acceptance requirements or imply the entire proposed V1 milestone is complete. V1's remaining scope, including friend-based spawn bonuses, measured 20-player load/device testing and further tuning, remains subject to agreement. Rebirth, trading, formal crews, additional islands/deep-water regions, and full battle royale are not V0 requirements.
 
-**Not building in v1**
-
-1. Mythic area: V1 ends at Legendary. Keep Mythic fish and the shared hunt. Revisit the area after V1; timing TBD.
-2. Rebirth, trading, and formal crews.
-
-**Top risk + fallback.**
-
-An unreliable save can erase a large fish. Preserve stored data after failed loads and prioritize park/rejoin fixes. Cutting the Mythic area reduces V1 work while keeping its shared hunt.
+**Delivery conclusion:** V0 gameplay scope is complete per studio confirmation and the Foundation's reported playtest sign-off. The remaining steps are the handover: final public repository and permitted assets, delivered-state GDD/docs, thumbnail/description and optional footage. The reviewed Windows source reproduced the 22 December deployed bundle byte for byte; no new deployment is necessary solely to document the sign-off.
