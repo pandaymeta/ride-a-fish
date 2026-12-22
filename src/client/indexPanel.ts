@@ -1,6 +1,6 @@
 import { playGameSound } from './gameSounds'
 import { formatGameNumber } from '../shared/formatNumber'
-import { formatNpcSize, NPC_SIZE_RANGES, RARITY_COLORS, RARITY_TEXT_COLORS } from '../shared/fishRarity'
+import { formatNpcSize, npcCatchCoins, NPC_SIZE_RANGES, RARITY_COLORS, RARITY_TEXT_COLORS } from '../shared/fishRarity'
 import { engine, Transform } from '@dcl/sdk/ecs'
 import { isMobile } from '@dcl/sdk/platform'
 import { peakWindow } from '../shared/fishRotation'
@@ -96,8 +96,9 @@ function sprite(slot: number): { src: string; uvs: number[] } {
 }
 
 function coinRangeFont(): number {
-  // Fit the full 100,000–1,000,000 shark range on the same line.
-  return book.statFont * (ENTRIES[selected].rarity === 'Secret' ? .875 : 1)
+  // Fit the full reward range for Mythic and Secret fish on one line.
+  const rarity = ENTRIES[selected].rarity
+  return book.statFont * (rarity === 'Mythic' || rarity === 'Secret' ? .875 : 1)
 }
 
 function resize(): void {
@@ -195,7 +196,7 @@ function refreshDetails(): void {
   book.caught = '<b>Caught:  ' + formatGameNumber(caught) + '</b>'
   book.largest = '<b>Largest:  ' + (caught ? formatNpcSize(fish.rarity, largest[fish.index] ?? 0) : '--') + '</b>'
   const [min, max] = NPC_SIZE_RANGES[fish.rarity]
-  const coins = formatNpcSize(fish.rarity, min) + '–' + formatNpcSize(fish.rarity, max)
+  const coins = formatGameNumber(npcCatchCoins(fish.rarity, min)) + '–' + formatGameNumber(npcCatchCoins(fish.rarity, max))
   book.cashValue = '<b>Coins:  ' + coins + '</b>'
   book.cashValueFont = coinRangeFont()
   book.bestTime = '<b>' + clockLabel() + '</b>'

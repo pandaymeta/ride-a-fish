@@ -97,10 +97,10 @@ export function startClient(localPreview = false): void {
   let pendingReturn: number | undefined
   let seatAckClock = 0
   let dockPending = false, dockRequestedAt = 0, dockAckClock = 0
-  let dockedFish: number | undefined
   let sceneReady = false
   let positionClock = 0
-  let lastReportedPosition: { x: number; y: number; z: number; seenTick?: number } | undefined
+  let lastReportedPosition: { x: number; y: number; z: number; seenTick?: number
+    swim?: { fishId: number; moving: boolean } } | undefined
   let lastRecovery = 0, strandedClock = 0, sharkContactClock = 0
   let nextRideDiagnostic = 0, nextGapDiagnostic = 0
   let lastProfile = 0
@@ -109,7 +109,7 @@ export function startClient(localPreview = false): void {
   const stools = new StoolSeating(() => !shop.open && state.indexDisplay !== 'flex' && form.phase === 'lobby' && !boardRequest && !tutorial.busy)
   new SandFootprints(() => form.phase === 'lobby' && !stools.busy)
   const requestBoarding = () => {
-    const mine = snapshot.fish.find(f => f.owner === address)
+    const mine = address ? snapshot.fish.find(f => f.owner === address) : undefined
     const position = Transform.getOrNull(engine.PlayerEntity)?.position
     if (form.phase !== 'lobby' || boardRequest || shop.open || shop.waiting || stools.busy || tutorial.interacting
       || state.indexDisplay === 'flex' || !mine || mine.boardState !== 0 || !position || !withinBoardingRange(position, mine)) return
@@ -122,7 +122,7 @@ export function startClient(localPreview = false): void {
   const dock = new DockBoarding(view, requestBoarding)
 
   const requestDocking = () => {
-    const mine = snapshot.fish.find(f => f.owner === address)
+    const mine = address ? snapshot.fish.find(f => f.owner === address) : undefined
     if (form.phase !== 'fish' || !mine || mine.boardState !== 2 || dockPending || state.indexDisplay === 'flex') return
     dockPending = true; dockRequestedAt = Date.now()
     void room.send('dock', { fishId: mine.id })
@@ -173,12 +173,13 @@ export function startClient(localPreview = false): void {
   })
   room.onMessage('notice', data => { dockPending = false; notice(data.message) })
   room.onMessage('dockReady', data => {
-    if (dockedFish === data.fishId) { void room.send('docked', { fishId: data.fishId }); return }
     if (form.phase !== 'fish' || form.fishId !== data.fishId) return
+    // The same mount ID survives another ride. Ignore late replies from a previous dismount.
+    if (!dockPending && !snapshot.fish.some(f => f.owner === address && f.id === data.fishId && f.boardState === 3)) return
     dockPending = true
     state.indexDisplay = 'none'
     void form.disembark(data.fishId, { x: data.x, y: data.y, z: data.z }).then(ok => {
-      if (ok) { dockedFish = data.fishId; playGameSound('dock'); void room.send('docked', { fishId: data.fishId }) }
+      if (ok) { dockAckClock = 0; playGameSound('dock'); void room.send('docked', { fishId: data.fishId }) }
       else dockPending = false
     })
   })
@@ -217,7 +218,7 @@ export function startClient(localPreview = false): void {
   })
   function returnAfterFishLoss(): void {
     boardRequest = undefined
-    dockPending = false; dockedFish = undefined
+    dockPending = false; dockAckClock = 0
     if (form.phase === 'fish' || form.phase === 'transforming' || form.phase === 'docking') {
       void form.returnToLobby()
       state.indexDisplay = 'none'
@@ -234,7 +235,7 @@ export function startClient(localPreview = false): void {
       boardRequest = undefined
       boardFeedbackUntil = 0
       pendingReturn = undefined
-      dockPending = false; dockedFish = undefined
+      dockPending = false; dockAckClock = 0
       recoverRideAt = 0; helloClock = 5
       if (form.phase !== 'lobby') void form.returnToLobby()
       view.resetSnapshotState()
@@ -262,8 +263,17 @@ export function startClient(localPreview = false): void {
     if (!mine || (form.fishId !== undefined && form.fishId !== mine.id
       && (form.phase === 'fish' || form.phase === 'transforming' || form.phase === 'docking'))) {
       returnAfterFishLoss()
-    } else if (mine.boardState === 0 && dockedFish === mine.id) {
-      dockedFish = undefined; dockPending = false
+    } else if (mine.boardState === 0) {
+      // A parked snapshot is authoritative, even after a missed dockReady or a new revival ID.
+      dockPending = false; dockAckClock = 0
+      if (boardRequest && boardRequest.fishId !== mine.id) boardRequest = undefined
+      if (form.phase === 'transforming') {
+        boardingFeedback('Boarding timed out. Try again at the dock.')
+        actions.returnToLobby()
+      } else if (form.phase === 'fish' || form.phase === 'docking') {
+        // The server finished parking before the local step could finish.
+        void form.returnToLobby()
+      }
     } else if (mine.boardState === 1 && form.phase === 'lobby' && boardRequest?.fishId === mine.id) {
       tutorial.cancel()
       boardRequest = undefined
@@ -275,9 +285,6 @@ export function startClient(localPreview = false): void {
       })
     } else if (mine.boardState === 2) {
       form.activate(mine.id)
-    } else if (mine.boardState === 0 && form.phase === 'transforming' && form.fishId === mine.id) {
-      boardingFeedback('Boarding timed out. Try again at the dock.')
-      actions.returnToLobby()
     }
   }
   room.onMessage('snapshot', data => applySnapshot(data))
@@ -309,19 +316,24 @@ export function startClient(localPreview = false): void {
     const now = Date.now()
     const alive = now - lastSnapshot < SNAPSHOT_TIMEOUT_MS && lastSnapshot > 0
     const serverReady = alive && room.isReady()
-    const mine = snapshot.fish.find(f => f.owner === address)
+    const mine = address ? snapshot.fish.find(f => f.owner === address) : undefined
     const playerPosition = Transform.get(engine.PlayerEntity).position
     leaderboards.update(snapshot.runId, serverReady && !!profile, playerPosition)
     helloClock += dt; inputClock += dt
     // Publish the avatar's local motion in preview and production; persistence stays at checkpoints.
     positionClock += dt
     if (isStateSyncronized() && room.isReady()) {
+      const mountedFishId = form.phase === 'fish' && mine?.boardState === 2 ? mine.id : undefined
+      const moving = mountedFishId !== undefined && view.localFishMoving
       const moved = !lastReportedPosition || Math.hypot(playerPosition.x - lastReportedPosition.x,
         playerPosition.y - lastReportedPosition.y, playerPosition.z - lastReportedPosition.z) > 0.04
+        || mountedFishId !== lastReportedPosition.swim?.fishId
+        || moving !== (lastReportedPosition.swim?.moving ?? false)
       if (positionClock >= (moved ? 0.1 : 0.5)) {
         positionClock = 0
         // Acknowledge the last world update on the existing movement stream.
         lastReportedPosition = { x: playerPosition.x, y: playerPosition.y, z: playerPosition.z,
+          swim: mountedFishId === undefined ? undefined : { fishId: mountedFishId, moving },
           seenTick: form.phase === 'fish' && mine?.boardState === 2 ? snapshot.tick : undefined }
         void room.send('riderPosition', lastReportedPosition)
       }
@@ -375,9 +387,9 @@ export function startClient(localPreview = false): void {
       void room.send('recoverRide', { fishId: mine.id, runId: snapshot.runId })
     }
     if (dockPending && form.phase === 'fish' && mine?.boardState === 2 && Date.now() - dockRequestedAt > 3000) dockPending = false
-    dockAckClock += dt
-    if (dockedFish !== undefined && mine?.boardState === 3 && dockAckClock >= 0.5) {
-      dockAckClock = 0; void room.send('docked', { fishId: dockedFish })
+    // Retry from the actual landed state, including a return through lobby recovery.
+    if (form.phase === 'lobby' && mine?.boardState === 3 && (dockAckClock += dt) >= .5) {
+      dockAckClock = 0; void room.send('docked', { fishId: mine.id })
     }
     seatAckClock += dt
     if (serverReady && form.phase === 'transforming' && form.readyToRide && mine?.boardState === 1 && seatAckClock >= 0.5) {
@@ -440,15 +452,18 @@ export function startClient(localPreview = false): void {
     if (state.indexDisplay !== 'flex' && !tutorial.busy) {
       if (!serverReady && (form.phase === 'lobby' || form.phase === 'transforming')) {
         boardingStatus = connectionStatus
-      } else if (orphanedRide) boardingStatus = 'Returning your fish to the dock…'
+      } else if (orphanedRide || (form.phase === 'lobby' && mine?.boardState === 3)) boardingStatus = 'Returning your fish to the dock…'
       else if (boardRequest?.reply === 'position_pending' || boardRequest?.reply === 'too_far') boardingStatus = 'Syncing your position…'
       else if (!profile) boardingStatus = connectionStatus
       else if (boardRequest?.reply === 'profile_pending') boardingStatus = 'Loading your progress…'
       else if (boardRequest || form.phase === 'transforming') boardingStatus = 'Boarding your fish…'
       else if (form.phase === 'lobby' && now < boardFeedbackUntil) boardingStatus = boardFeedback
     }
-    dock.update(dt, mine, form.phase, form.readyToRide, canInteract && !stools.busy && !shop.waiting, !!boardRequest || dockPending || tutorial.interacting,
-      tutorial.fishArrowUnlocked, boardingStatus, tutorial.showingFishIntroduction)
+    // Let a nearby player start a request during a brief snapshot gap.
+    // The existing boarding retry loop submits it when the server is ready.
+    const canBoard = hudConnected && !!profile && !shop.open && !shop.waiting && !stools.busy
+    dock.update(dt, mine, form.phase, form.readyToRide, canBoard, !!boardRequest || dockPending || tutorial.interacting,
+      tutorial.fishArrowUnlocked, boardingStatus)
     dockExit.update(dt, mine, riding && alive && state.indexDisplay !== 'flex', dockPending)
     const interaction = tutorial.canTalk ? 'Talk' : shopPrompt ? 'Shop' : canInteract && dockExit.canDock ? 'Dock' : ''
     const interactionPosition = tutorial.canTalk ? tutorial.talkPosition : shopPrompt ?? dockExit.promptPosition
@@ -459,7 +474,8 @@ export function startClient(localPreview = false): void {
     const target = powerups.updateContact(mine, fishPosition, activeRider)
     if (target !== undefined && mine && fishPosition && isStateSyncronized() && room.isReady()) {
       positionClock = 0
-      lastReportedPosition = { x: fishPosition.x, y: playerPosition.y, z: fishPosition.z, seenTick: snapshot.tick }
+      lastReportedPosition = { x: fishPosition.x, y: playerPosition.y, z: fishPosition.z, seenTick: snapshot.tick,
+        swim: { fishId: mine.id, moving: view.localFishMoving } }
       void room.send('riderPosition', { ...lastReportedPosition, powerup: { runId: snapshot.runId, eater: mine.id, target } })
     }
     sharkContactClock += dt

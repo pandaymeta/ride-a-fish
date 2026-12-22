@@ -6862,20 +6862,6 @@
             "invisibleMeshesCollisionMask": 0
           }
         },
-        "515": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "516": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
         "517": {
           "json": {
             "src": "assets/Models/KOFTE/Fish_07.glb",
@@ -6967,20 +6953,6 @@
             "invisibleMeshesCollisionMask": 0
           }
         },
-        "537": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "538": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
         "543": {
           "json": {
             "src": "assets/Models/ocean-zone-danger-edge-v1.glb",
@@ -7065,48 +7037,6 @@
             "invisibleMeshesCollisionMask": 0
           }
         },
-        "572": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "573": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "574": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "579": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "581": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "582": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
         "585": {
           "json": {
             "src": "assets/Models/ride-a-fish-pack/Seagull_01A.glb",
@@ -7117,13 +7047,6 @@
         "586": {
           "json": {
             "src": "assets/Models/ride-a-fish-pack/Vine_07A.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "587": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
             "visibleMeshesCollisionMask": 0,
             "invisibleMeshesCollisionMask": 0
           }
@@ -7303,13 +7226,6 @@
             "invisibleMeshesCollisionMask": 0
           }
         },
-        "615": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
         "616": {
           "json": {
             "src": "assets/Models/ride-a-fish-pack/Shell_03A.glb",
@@ -7432,41 +7348,6 @@
         "634": {
           "json": {
             "src": "assets/Models/island-materials-v2/Small_Rock_03A.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "635": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "636": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "637": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "638": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "639": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
             "visibleMeshesCollisionMask": 0,
             "invisibleMeshesCollisionMask": 0
           }
@@ -7625,13 +7506,6 @@
             "invisibleMeshesCollisionMask": 0
           }
         },
-        "662": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
         "663": {
           "json": {
             "src": "assets/Models/ride-a-fish-pack/Bush_05A.glb",
@@ -7716,13 +7590,6 @@
             "invisibleMeshesCollisionMask": 0
           }
         },
-        "675": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
         "676": {
           "json": {
             "src": "assets/Models/ride-a-fish-pack/Bush_01A.glb",
@@ -7754,13 +7621,6 @@
         "680": {
           "json": {
             "src": "assets/Models/ride-a-fish-pack/Vine_08A.glb",
-            "visibleMeshesCollisionMask": 0,
-            "invisibleMeshesCollisionMask": 0
-          }
-        },
-        "682": {
-          "json": {
-            "src": "assets/Models/dock-boarding-ring-dashed-v2.glb",
             "visibleMeshesCollisionMask": 0,
             "invisibleMeshesCollisionMask": 0
           }

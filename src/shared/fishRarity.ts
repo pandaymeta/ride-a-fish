@@ -16,6 +16,12 @@ export const NPC_SIZE_RANGES: Record<FishRarity, readonly [number, number]> = {
   Secret: [SHARK_RULES.respawnMultiplier, SHARK_RULES.maxValue]
 }
 
+const MYTHIC_COIN_MULTIPLIER = 10
+
+export function npcCatchCoins(rarity: FishRarity, mass: number): number {
+  return rarity === 'Mythic' ? mass * MYTHIC_COIN_MULTIPLIER : mass
+}
+
 // Show exact sizes when a single point decides a catch, including a respawned shark.
 export function formatNpcSize(_rarity: FishRarity, mass: number): string {
   return formatGameNumber(mass)

@@ -3,13 +3,27 @@ import { isShark, SHARK_RULES } from './shark'
 import { FISH_JUMP_HEIGHT } from './fishJump'
 import type { FishState } from './messages'
 
+// Half-width, bottom, top, back and front of the body in model metres,
+// in PLAYER_SKINS order. +Z points toward the nose.
+export const RIDER_BODY_DIMENSIONS = [
+  [.180, -.300, .250, -.290, .500],
+  [.163, -.290, .300, -.270, .500],
+  [.142, -.230, .205, -.260, .500],
+  [.149, -.220, .250, -.115, .478],
+  [.184, -.280, .191, -.302, .480],
+  [.099, -.229, .094, -.342, .210],
+  [.139, -.224, .216, -.232, .460]
+] as const
+
 export function fishBodyScale(fish: Pick<FishState, 'owner' | 'species' | 'mass' | 'skin'>): number {
   const modelScale = fish.owner ? PLAYER_SKINS[fish.skin].modelScale : SPECIES[fish.species].modelScale
   return fishScale(fish.mass) * modelScale * (isShark(fish) ? SHARK_RULES.bodyScale : 1)
 }
 
 export function riderShoreRadius(scale: number): number {
-  return Math.max(0.9, scale * 0.7 + 0.1)
+  // Allow noses and tails past the ring and shoreline. Use a common half-width
+  // rounded up from the widest mount, with room for the rider to lean in turns.
+  return Math.max(0.9, scale * 0.2 + 0.1)
 }
 
 export function fishWaterHeight(fish: Pick<FishState, 'owner' | 'species' | 'mass' | 'skin'>, scale = fishBodyScale(fish)): number {

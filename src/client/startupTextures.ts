@@ -32,12 +32,13 @@ export const SWIM_RIPPLES_TEXTURE = 'assets/Images/reference-swim-ripples.png'
 export const SWIM_SPRAY_TEXTURE = 'assets/Images/reference-swim-spray.png'
 export const DISCOVERY_SUNRAY_TEXTURE = 'assets/Images/ui/fish-discovery-sunray.png'
 export const BOOST_SPLASH_TEXTURE = 'assets/Images/rounded-white-cyan-foam-v2.png'
+export const MYTHIC_SPLASH_TEXTURE = 'assets/Images/rounded-rainbow-foam.png'
 export const PICKUP_SPARKLE_TEXTURE = 'assets/Images/pickup-sparkle.png'
 export const SHIELD_CELL_TEXTURE = 'assets/Images/shield-cell-palette-v1.png'
 
 const firstUseTextures = [COIN_TEXTURE, INDEX_ICON, HUD_SYMBOLS, FOOTPRINT_TEXTURE,
   SWIM_RIPPLES_TEXTURE, SWIM_SPRAY_TEXTURE, BOOST_SPLASH_TEXTURE, PICKUP_SPARKLE_TEXTURE]
-const priorityTextures = [...firstUseTextures, SHIELD_CELL_TEXTURE, DISCOVERY_SUNRAY_TEXTURE, FISH_ATLASES[0]]
+const priorityTextures = [...firstUseTextures, MYTHIC_SPLASH_TEXTURE, SHIELD_CELL_TEXTURE, DISCOVERY_SUNRAY_TEXTURE, FISH_ATLASES[0]]
 const backgroundTextures = [INDEX_BOOK, SHOP_FRAME, INDEX_RARITY_DIAMOND, INDEX_TILE, INDEX_SILHOUETTES, ...FISH_ATLASES.slice(1),
   GUIDE_FRAME, GUIDE_NAMEPLATE, GUIDE_BUTTON, QUEST_FRAME, ...POWERUP_ICONS,
   MYTHIC_HUNT_BANNER, MYTHIC_RARITY_RAINBOW_TEXTURE, MYTHIC_RARITY_TEXT_TEXTURE,

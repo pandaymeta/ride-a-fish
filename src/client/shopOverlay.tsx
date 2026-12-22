@@ -189,18 +189,13 @@ function switcher(shop: FishShop, p: PlayerProfile, owned: number[], first: numb
     .slice(0, VISIBLE_MOUNTS).reduce((sum, width) => sum + width, 0)
   const focus = visible.find(entry => entry.skin === shop.hover)
   const hitWidth = mobile ? 82 : 60
-  const diameter = mobile ? 56 : 46
+  const iconSize = mobile ? 56 : 46
   function arrow(step: -1 | 1) {
-    const id = step < 0 ? -2 : -3
     return <UiEntity key={step < 0 ? 'previous' : 'next'} uiTransform={{
       width: hitWidth, height: side, alignItems: 'center', justifyContent: 'center', pointerFilter: 'block'
-    }} {...hover(shop, id)} onMouseDown={() => move(step)}>
-      <UiEntity uiTransform={{ width: diameter, height: diameter, borderRadius: diameter / 2,
-        borderWidth: 1.5, borderColor: GOLD, pointerFilter: 'none' }}
-        uiBackground={{ color: shop.hover === id ? HOVER_WOOD : WOOD }}>
-        <UiEntity uiTransform={FULL} uiBackground={{ texture: { src: HUD_SYMBOLS },
-          textureMode: 'stretch', uvs: step < 0 ? PREVIOUS_UVS : NEXT_UVS }} />
-      </UiEntity>
+    }} onMouseDown={() => move(step)}>
+      <UiEntity uiTransform={{ width: iconSize, height: iconSize, pointerFilter: 'none' }}
+        uiBackground={{ texture: { src: HUD_SYMBOLS }, textureMode: 'stretch', uvs: step < 0 ? PREVIOUS_UVS : NEXT_UVS }} />
     </UiEntity>
   }
   const prompt = owned.length > 1 ? 'Choose a fish to ride' : ''

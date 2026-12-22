@@ -5,7 +5,7 @@ import { FishWaterEffects } from './fishWaterEffects'
 
 export interface WaterEffectCandidate {
   id: number; root: Entity; bodyHeight: number; fast: boolean; boosting: boolean; mass?: number; allowed: boolean
-  local: boolean; shark: boolean; jumpHeight: number; onSplash?: (landing: boolean) => void
+  local: boolean; shark: boolean; mythic: boolean; jumpHeight: number; onSplash?: (landing: boolean) => void
   distance: number
 }
 
@@ -84,6 +84,6 @@ export class FishWaterEffectsPool {
 
   private run(slot: Slot, candidate: WaterEffectCandidate, dt: number, camera?: Vector3): void {
     slot.effect.update(dt, candidate.bodyHeight, candidate.fast, candidate.allowed, camera,
-      candidate.jumpHeight, candidate.onSplash, candidate.boosting, candidate.mass ?? 1)
+      candidate.jumpHeight, candidate.onSplash, candidate.boosting, candidate.mass ?? 1, candidate.mythic)
   }
 }

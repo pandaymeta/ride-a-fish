@@ -11,12 +11,14 @@ const SMALLER_OR_EQUAL = Color3.create(0.3, 1, 0.45)
 const DANGER_NUMBER_TEXT = Color3.White()
 const SAFE_NUMBER_TEXT = Color3.Black()
 export const NPC_NUMBER_DISTANCE = 60
-const PLAYER_NUMBER_DISTANCE = 100
+export const PLAYER_NUMBER_DISTANCE = 100
 const PLAYER_NUMBER_DISTANCE_SQUARED = PLAYER_NUMBER_DISTANCE ** 2
 // Unity fades the native plate from 20 to 40 m from the camera. Switch
 // slightly early and use a closer return threshold to avoid flicker.
 const NATIVE_PLATE_EXIT = 19
 const NATIVE_PLATE_RETURN = 17
+const NATIVE_NAMEPLATE_FADE_END = 40
+export const UNRESOLVED_AVATAR_ANCHOR_Y = -1024
 export const NUMBER_UPDATE_INTERVAL = 0.1
 export const MOBILE_SIZE_FONT = 5.5
 
@@ -76,6 +78,21 @@ export function fishNumberSize(cameraDistance: number): number {
   return Math.max(0.1, Math.min(2.75, cameraDistance * 0.0275))
 }
 
+export function playerBadgePlacement(position: Vector3, camera: Vector3, desktop: boolean) {
+  const horizontal = Math.hypot(camera.x - position.x, camera.z - position.z)
+  const distance = Math.hypot(horizontal, camera.y - position.y - 1.5)
+  const size = fishNumberSize(distance) * (desktop ? 1.23 : 1)
+  if (!desktop) return { size, centerY: .12 + size * .35 }
+
+  // Explorer's Fancy tag can sit above the head bone because of wearables.
+  // Leave room for the full tag until it finishes fading, then lower the pill.
+  const nameDistance = Math.hypot(horizontal, camera.y - position.y)
+  const nameClearance = Math.max(0, Math.min(1, (NATIVE_NAMEPLATE_FADE_END + 10 - nameDistance) / 10))
+  const projectedUp = horizontal / Math.max(distance, .1)
+  const headClearance = (.3 + .35 * nameClearance) * projectedUp
+  return { size, centerY: headClearance + (1.75 * nameClearance + .45) * size }
+}
+
 interface PlayerNumber {
   anchor: Entity
   facing?: Entity
@@ -89,6 +106,13 @@ interface PlayerNumber {
 export class PlayerFishNumbers {
   private labels = new Map<string, PlayerNumber>()
   private elapsed = 0
+
+  attachedLabel(address: string): Entity | undefined {
+    const badge = this.labels.get(address)
+    if (!badge) return
+    const anchor = Transform.getOrNull(badge.anchor)
+    if (anchor && anchor.position.y > UNRESOLVED_AVATAR_ANCHOR_Y) return badge.label
+  }
 
   update(dt: number, fish: FishState[], myMass: number, showBadges: boolean): void {
     this.elapsed += dt
@@ -151,7 +175,7 @@ export class PlayerFishNumbers {
     let badge = this.labels.get(address)
     if (!badge) {
       const anchor = engine.addEntity()
-      Transform.create(anchor, { position: Vector3.create(0, -1024, 0) })
+      Transform.create(anchor, { position: Vector3.create(0, UNRESOLVED_AVATAR_ANCHOR_Y, 0) })
       // Unity positions the name from the animated head. Its fixed NAME_TAG
       // anchor stays at standing height even while the avatar is sitting.
       AvatarAttach.create(anchor, { avatarId: address, anchorPointId: desktop
@@ -167,24 +191,12 @@ export class PlayerFishNumbers {
       this.labels.set(address, badge)
     }
 
-    const horizontal = Math.hypot(camera.x - position.x, camera.z - position.z)
-    const distance = Math.hypot(horizontal, camera.y - position.y - 1.5)
-    // Match the taller native desktop pill at the handoff.
-    const size = fishNumberSize(distance) * (desktop ? 1.23 : 1)
-    let clearance = .12
-    if (desktop) {
-      // Project head clearance onto the billboard. After the name fades
-      // out at 40 m, ease the badge down over the next 10 m.
-      const head = .3 * horizontal / Math.max(distance, .1)
-      const nameHeight = 1.1 * size * Math.max(0, Math.min(1, (50 - distance) / 10))
-      clearance = head + nameHeight + size * .1
-    }
-    const y = clearance + size * .35
+    const { size, centerY } = playerBadgePlacement(position, camera, desktop)
     const pose = Transform.get(badge.label)
-    if (Math.abs(pose.scale.x - size) > .005 || Math.abs(pose.position.y - y) > .005) {
+    if (Math.abs(pose.scale.x - size) > .005 || Math.abs(pose.position.y - centerY) > .005) {
       const mutable = Transform.getMutable(badge.label)
       mutable.scale = Vector3.create(size, size, size)
-      mutable.position.y = y
+      mutable.position.y = centerY
     }
     const number = formatGameNumber(mass)
     if (badge.value !== number) {

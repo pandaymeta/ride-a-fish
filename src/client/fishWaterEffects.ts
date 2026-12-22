@@ -4,7 +4,7 @@ import { engine, Entity, getWorldPosition, getWorldRotation, ParticleSystem,
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { SEA_Y } from '../shared/config'
 import { RobloxBoostTrail } from './robloxBoostTrail'
-import { BOOST_SPLASH_TEXTURE, SWIM_RIPPLES_TEXTURE, SWIM_SPRAY_TEXTURE, textureReady } from './startupTextures'
+import { BOOST_SPLASH_TEXTURE, MYTHIC_SPLASH_TEXTURE, SWIM_RIPPLES_TEXTURE, SWIM_SPRAY_TEXTURE, textureReady } from './startupTextures'
 
 const WHITE = { r: 1, g: 1, b: 1, a: 1 }
 const CLEAR_WHITE = { ...WHITE, a: 0 }
@@ -74,17 +74,18 @@ export class FishWaterEffects {
     if (root !== undefined) this.last = getWorldPosition(engine, root)
   }
 
-  update(dt: number, bodyHeight: number, fast: boolean, allowed: boolean, camera?: Vector3, jumpHeight = 0, onSplash?: (landing: boolean) => void, boosting = false, mass = 1): void {
+  update(dt: number, bodyHeight: number, fast: boolean, allowed: boolean, camera?: Vector3, jumpHeight = 0, onSplash?: (landing: boolean) => void, boosting = false, mass = 1, mythic = false): void {
     if (this.root === undefined) return
     const position = getWorldPosition(engine, this.root)
     const distance = Math.hypot(position.x - this.last.x, position.z - this.last.z)
     this.last = position
     const wasJumping = this.jumping
     this.jumping = jumpHeight > 0.001
-    const foamReady = textureReady(BOOST_SPLASH_TEXTURE)
+    const foamTexture = mythic && textureReady(MYTHIC_SPLASH_TEXTURE) ? MYTHIC_SPLASH_TEXTURE : BOOST_SPLASH_TEXTURE
+    const foamReady = textureReady(foamTexture)
     // Warm hidden foam materials before their first use, just like the stopped
     // fallback emitters. Loading the old fallback must not hold up ready foam.
-    if (foamReady && this.boostTrail.prepare()) this.materialWarmup = .12
+    if (foamReady && this.boostTrail.prepare(foamTexture)) this.materialWarmup = .12
     const warming = this.materialWarmup > 0
     if (warming && (foamReady || (textureReady(SWIM_RIPPLES_TEXTURE) && textureReady(SWIM_SPRAY_TEXTURE)))) this.materialWarmup -= dt
     const teleported = distance > Math.max(4, dt * 20)
@@ -99,7 +100,7 @@ export class FishWaterEffects {
     const splash = this.jumping !== wasJumping
     if (splash) onSplash?.(!this.jumping)
     if (warming) { this.setVisible(false); return }
-    if (splash) this.startSplash(position, bodyHeight, !this.jumping, mass)
+    if (splash) this.startSplash(position, bodyHeight, !this.jumping, mass, foamReady)
     if (this.splashTime > 0) {
       this.boostTrail.advance(dt)
       this.splashTime = Math.max(0, this.splashTime - dt)
@@ -144,10 +145,10 @@ export class FishWaterEffects {
     engine.removeEntity(this.spray)
   }
 
-  // Use the same white foam sprite and reusable quad pool as the swim wake.
+  // Use the same foam sprite and reusable quad pool as the swim wake.
   // The burst remains at the water contact point while the fish is airborne.
-  private startSplash(position: Vector3, bodyHeight: number, landing: boolean, mass: number): void {
-    if (textureReady(BOOST_SPLASH_TEXTURE)) {
+  private startSplash(position: Vector3, bodyHeight: number, landing: boolean, mass: number, foamReady: boolean): void {
+    if (foamReady) {
       this.mode = -1; this.foamTrailActive = true
       this.splashTime = landing ? .85 : .65
       this.emissionTime = 0

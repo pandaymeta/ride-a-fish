@@ -82,7 +82,7 @@ export const SPECIES = [
   { id: 'thunder-tuna', name: 'Thunder Tuna', rarity: 'Legendary', bookSlot: 21, slots: [26],
     ...kofteFish('03', 0.6914037, 0.13), hint: 'Find it in the Danger Zone.' },
   { id: 'crown-marlin', name: 'Crown Marlin', rarity: 'Mythic', bookSlot: 22, slots: [25],
-    ...kofteFish('01', 0.5024355, 0.27), hint: 'Hunt in the Danger Zone for 15 minutes on the hour and half hour.' },
+    ...kofteFish('01', 0.5024355, 0.27), modelScale: 2.7, hint: 'Hunt in the Danger Zone for 15 minutes on the hour and half hour.' },
   { id: 'orange-clownfish', name: 'Orange Clownfish', rarity: 'Common', bookSlot: 25, slots: [3, 4, 12],
     ...FISH_MODELS.orangeClownfish, hint: 'Find it in the Safe and Danger Zones.' }
 ] as const
@@ -98,7 +98,8 @@ export const PLAYER_SKINS = [
   mount('royal-bannerfish', 100_000, { y: .283, z: .12, hipClearance: .05 }),
   mount('aurora-koi', 1_000_000, { y: .332, z: .10, hipClearance: .05 }),
   mount('abyssal-angler', 10_000_000, { y: .198, z: .12, hipClearance: .145 }),
-  mount('crown-marlin', 100_000_000, { y: .043, z: .04, hipClearance: .145 }),
+  // Lower leading edge of the dorsal fin, averaged over the Marlin's swim cycle.
+  mount('crown-marlin', 100_000_000, { y: .066, z: .029, hipClearance: .145 }),
   // Sit on the forward slope of the Cowfish's center horn, below its tip.
   mount('golden-cowfish', 1_000_000, { y: .312, z: .190, hipClearance: .125 })
 ] as const

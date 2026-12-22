@@ -67,6 +67,7 @@ export function startServer(localPreview = false): void {
   const missingSince = new Map<string, number>()
   const catchSaves = new Set<string>()
   let accumulated = 0, snapshotClock = 0, profileClock = 0, boardingClock = 0
+  let urgentSnapshot = false
   let mythicWinnerName: string | undefined
 
   function refreshIdentities(): void {
@@ -219,6 +220,7 @@ export function startServer(localPreview = false): void {
     const touch = position.powerup
     if (touch && (touch.runId !== runId || rider?.id !== touch.eater || !rider.tracking || rider.boardState !== 2)) return
     if (!playerPositions.report(address, position, arena.time, rider)) return
+    if (position.swim) arena.reportSwim(address, position.swim.fishId, position.swim.moving)
     if (position.seenTick !== undefined) arena.acknowledgeFrame(address, position.seenTick)
     if (touch) arena.reportPowerupTouch(address, touch.target, position)
   })
@@ -254,7 +256,10 @@ export function startServer(localPreview = false): void {
     const ready = BOARDING_SPOTS.length > 0 && !arena.getMount(address)
     const result = store.hasPendingRevival(address) && !ready
       ? { status: 'not_ready', changed: false } : store.resolveRevival(address, data.eventId, data.choice)
-    if (result.changed || result.status === 'already_resolved') boarding.join(address)
+    if (result.changed || result.status === 'already_resolved') {
+      boarding.join(address)
+      if (result.changed) urgentSnapshot = true
+    }
     const profile = store.profile(address)!
     void room.send('revivalResult', { eventId: data.eventId, status: result.status,
       cash: profile.cash, cashRevision: profile.cashRevision, mass: store.parkedMass(address) }, { to: [address] })
@@ -389,8 +394,11 @@ export function startServer(localPreview = false): void {
     const address = context.from.toLowerCase(), fish = arena.getMount(address)
     if (!fish || fish.id !== data.fishId || fish.boardState !== 3 || !fish.dockLanding) return
     refreshIdentities()
-    const p = identities.get(address)?.position, landing = fish.dockLanding
-    if (!p || Math.hypot(p.x - landing.x, p.z - landing.z) > 1.25 || Math.abs(p.y - landing.y) > 0.8) return
+    const p = identities.get(address)?.position
+    if (!p) return
+    arena.observe(address, p)
+    // A failed dock step can also have sent the avatar safely back to the island.
+    if (!fish.dockArrivalSeen && !(p.y >= SEA_Y + .45 && onPlatform(p))) return
     arena.finishDocking(address)
   })
   room.onMessage('leave', (data, context) => {
@@ -435,9 +443,9 @@ export function startServer(localPreview = false): void {
     const startedAt = localPreview ? Date.now() : 0
     refreshIdentities()
     for (const [address, player] of identities) if (player.position) arena.observe(address, player.position)
+    const previousTick = arena.tick
     accumulated = Math.min(accumulated + dt, 0.25)
     while (accumulated >= 0.05) { arena.step(0.05); accumulated -= 0.05 }
-    let swimmerCaught = false
     for (const event of arena.events.splice(0)) {
       if (event.type === 'sharkChase') {
         // A bite, shield or docking can resolve in the same batch of arena steps.
@@ -447,6 +455,7 @@ export function startServer(localPreview = false): void {
         }
       }
       if (event.type === 'parked') {
+        urgentSnapshot = true
         store.park(event.owner, event.mass, event.skin)
         lesson(event.owner, TUTORIAL_DOCK)
         store.end(event.owner, 'Your fish is safely parked. Press E beside it to ride again.')
@@ -454,7 +463,7 @@ export function startServer(localPreview = false): void {
         void store.flush(event.owner)
       }
       if (event.type === 'eaten') {
-        swimmerCaught = true
+        urgentSnapshot = true
         store.lose(event.owner, event.eventId, event.mass, event.byShark, displayNames.get(event.eater), event.byMythic)
         void store.flush(event.owner)
         // The compact notice lets clients remove the fish even if a split roster is delayed.
@@ -477,7 +486,7 @@ export function startServer(localPreview = false): void {
       if (event.type === 'catch') {
         const mythic = SPECIES[event.species].rarity === 'Mythic'
         if (mythic) mythicWinnerName = displayNames.get(event.owner)
-        if (mythic || event.species === SHARK_SPECIES) swimmerCaught = true
+        if (mythic || event.species === SHARK_SPECIES) urgentSnapshot = true
         const fresh = store.catch(event.owner, event.species, event.mass)
         lesson(event.owner, TUTORIAL_FISH)
         if (fresh) notice(event.owner, 'Discovered: ' + SPECIES[event.species].name + '!')
@@ -497,9 +506,11 @@ export function startServer(localPreview = false): void {
     boardingClock += dt
     if (boardingClock >= 0.1) { boardingClock %= 0.1; boarding.update() }
     snapshotClock += dt; profileClock += dt
-    // Let all riders see the removal on the catch tick, even between regular updates.
-    if (swimmerCaught || snapshotClock >= 0.1) {
-      snapshotClock = swimmerCaught ? 0 : snapshotClock % 0.1
+    // Clients discard a second snapshot with the same tick. Hold urgent returns
+    // until the simulation advances, then publish once for the entire room.
+    if (arena.tick !== previousTick && (urgentSnapshot || snapshotClock >= 0.1)) {
+      snapshotClock = urgentSnapshot ? 0 : snapshotClock % 0.1
+      urgentSnapshot = false
       sendSnapshot()
     }
     if (profileClock >= 1) {

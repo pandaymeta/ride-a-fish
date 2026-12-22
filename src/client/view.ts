@@ -7,7 +7,7 @@ import { getPlatform, isMobile } from '@dcl/sdk/platform'
 import { PLAYER_SKINS, SEA_Y, SPECIES } from '../shared/config'
 import { isShark, SHARK_SPECIES } from '../shared/shark'
 import { withinSharkBoundary } from '../shared/sharkWaters'
-import { isWildMythic, MYTHIC_SLOT } from '../shared/mythic'
+import { CROWN_MARLIN, isWildMythic, MYTHIC_SLOT } from '../shared/mythic'
 import type { SharkTouch } from '../shared/messages'
 import { SharkMotion as RoamingFishMotion } from './sharkMotion'
 import { fishBodyScale, fishMaxRiderY, fishWaterHeight, riderSeatOffsetY, riderShoreRadius } from '../shared/fishGeometry'
@@ -38,8 +38,6 @@ const NPC_IDLE_START_DISTANCE = 30
 const NPC_IDLE_STOP_DISTANCE = 36
 // Unity Explorer places the position anchor 0.75 m below the avatar root.
 const AVATAR_POSITION_ANCHOR_LIFT = 0.75
-const REMOTE_HEADING_MIN_DISTANCE = 0.04
-const REMOTE_HEADING_SNAP_DISTANCE = 4
 
 // Keep the rider, movement and network position on one axis. Slide only the
 // visible fish back so the selected point on its spine sits under the hips.
@@ -49,6 +47,10 @@ function bodyOffsetZ(skin: number, scale: number): number {
 
 function inverseRotation(rotation: Quaternion): Quaternion {
   return Quaternion.create(-rotation.x, -rotation.y, -rotation.z, rotation.w)
+}
+
+function heading(q: Quaternion): number {
+  return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y))
 }
 
 function npcAnimationSpeed(state: FishState, roaming: boolean): number {
@@ -68,7 +70,6 @@ interface FishView {
   authored: boolean; moving: boolean; animationSpeed: number; lastTouchTick?: number; lastTouchAt?: number
   attached: boolean; lastX: number; lastZ: number; movingUntil: number
   riderAnchor?: { entity: Entity; lift?: number }
-  remoteSwim?: { x: number; z: number; yaw: number; targetYaw: number }
 }
 
 export class ArenaView {
@@ -127,11 +128,10 @@ export class ArenaView {
     // Keep checking every frame at close range without building distant contact poses.
     const range = fishBodyScale(rider.state) + fishBodyScale(shark.state)
     if (distanceSquared(r.position.x, r.position.z, s.position.x, s.position.z) > range * range) return
-    const yaw = (q: Quaternion) => Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y))
     const pose = (t: typeof r) => ({ ...t.position, qx: t.rotation.x, qy: t.rotation.y, qz: t.rotation.z, qw: t.rotation.w })
     const sharkPose = pose(s), riderPose = pose(r)
-    const touching = fishInEatingContact({ ...shark.state, yaw: yaw(s.rotation), pose: sharkPose },
-      { ...rider.state, yaw: yaw(r.rotation), pose: riderPose })
+    const touching = fishInEatingContact({ ...shark.state, yaw: heading(s.rotation), pose: sharkPose },
+      { ...rider.state, yaw: heading(r.rotation), pose: riderPose })
     return touching ? { eater: shark.state.id, prey: rider.state.id, sharkPose, riderPose } : undefined
   }
 
@@ -140,14 +140,14 @@ export class ArenaView {
     const shark = this.sharkId === undefined ? undefined : this.fish.get(this.sharkId)
     if (!rider || !shark) return { available: false }
     const r = Transform.get(rider.root), s = Transform.get(shark.root)
-    const yaw = (q: Quaternion) => Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y))
-    const predator = { ...shark.state, x: s.position.x, z: s.position.z, yaw: yaw(s.rotation) }
-    const prey = { ...rider.state, x: r.position.x, z: r.position.z, yaw: yaw(r.rotation) }
+    const predator = { ...shark.state, x: s.position.x, z: s.position.z, yaw: heading(s.rotation) }
+    const prey = { ...rider.state, x: r.position.x, z: r.position.z, yaw: heading(r.rotation) }
     return { available: true, visibleHeadContact: fishInEatingContact(predator, prey),
       shark: { x: predator.x, z: predator.z, yaw: predator.yaw }, fish: { x: prey.x, z: prey.z } }
   }
 
   get localRiderSeated(): boolean { return this.mount?.isSeated ?? false }
+  get localFishMoving(): boolean { return !!this.mount?.isSeated && this.mount.moving }
   get awaitingMovementRelease(): boolean { return this.mount?.awaitingMovementRelease ?? false }
   get mountFailed(): boolean { return this.mount?.failed ?? false }
 
@@ -292,7 +292,11 @@ export class ArenaView {
           Animator.createOrReplace(current.body, { states: [{ clip: FISH_SWIM_CLIP, playing: true, loop: true,
             speed: current.animationSpeed, weight: 1, shouldReset: false }] })
         }
-        current.moving = Math.hypot(state.x - current.state.x, state.z - current.state.z) > 0.015
+        // Emergency dismount hides the old ride, but the server can repark that same entity.
+        if (state.owner && state.boardState === 0 && VisibilityComponent.getOrNull(current.root)?.visible === false) {
+          VisibilityComponent.getMutable(current.root).visible = true
+        }
+        current.moving = !!state.owner && (state.motion ?? 0) > 0
         current.state = state
         current.jump?.sync(state.jumpTick ?? 0, snapshot.tick)
         current.npcMotion?.push(snapshot.tick, state, fishStates)
@@ -346,8 +350,10 @@ export class ArenaView {
     const touchJump = mobile && takeMobileRideJump()
     const mine = myFishId === undefined ? undefined : this.fish.get(myFishId)
     if (predictPickups && followPlayer && this.localRiderSeated && mine && local && local.y <= fishMaxRiderY(mine.state)) {
-      const position = this.mount && this.mountedFish === myFishId ? Transform.get(mine.root).position : local
-      this.prediction.update(position, Math.max(myMass, this.confirmedMass), this.foodTargets, this.npcTargets)
+      const pose = this.mountedFish === myFishId ? Transform.get(mine.root) : undefined
+      const { x, z } = pose?.position ?? local
+      this.prediction.update({ ...mine.state, x, z, yaw: pose ? heading(pose.rotation) : mine.state.yaw,
+        mass: Math.max(myMass, this.confirmedMass) }, this.foodTargets, this.npcTargets)
     }
     const waveTime = Date.now() * 0.001
     const sceneVisible = !EngineInfo.getOrNull(engine.RootEntity)?.sceneHidden
@@ -389,13 +395,17 @@ export class ArenaView {
             t.rotation = Quaternion.Identity()
             view.attached = true
           } else if (Math.abs(t.position.y - (swimHeight - position.y)) > 0.001) t.position.y = swimHeight - position.y
-        } else if (rider) {
-          const yaw = this.updateRemoteSwimYaw(view, rider.position, dt)
-          t.rotation = Quaternion.fromEulerDegrees(0, yaw * 180 / Math.PI, 0)
         } else {
-          t.position.x += (view.state.x - t.position.x) * alpha
-          t.position.z += (view.state.z - t.position.z) * alpha
-          t.rotation = Quaternion.slerp(t.rotation, Quaternion.fromEulerDegrees(0, view.state.yaw * 180 / Math.PI, 0), alpha)
+          if (!rider) {
+            t.position.x += (view.state.x - t.position.x) * alpha
+            t.position.z += (view.state.z - t.position.z) * alpha
+          }
+          // Align the fish with the arena heading. The native avatar anchor
+          // provides seat position, including motion from the idle waves.
+          const yaw = heading(t.rotation)
+          const turn = view.state.yaw - yaw
+          const easedYaw = yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * alpha
+          t.rotation = Quaternion.fromEulerDegrees(0, easedYaw * 180 / Math.PI, 0)
         }
         if (!view.attached && Math.abs(t.position.y - swimHeight) > 0.001) t.position.y = swimHeight
         if (Math.abs(Transform.get(view.body).scale.y - view.scale) > 0.0001) {
@@ -463,12 +473,13 @@ export class ArenaView {
         }
       }
       if (view.waterCandidate) {
-        const height = view.state.owner ? PLAYER_SKINS[view.state.skin].height : SPECIES[view.state.species].height
+        const fish = view.state.owner ? PLAYER_SKINS[view.state.skin] : SPECIES[view.state.species]
         const visible = view.state.boardState === 2 && sceneVisible && (id !== myFishId || followPlayer)
           && (VisibilityComponent.getOrNull(view.root)?.visible ?? true) && !this.prediction.hidden(1, id)
         const fast = boosting || (!!view.npcMotion && (view.state.motion ?? 0) > 0)
         const candidate = view.waterCandidate
-        candidate.bodyHeight = height * view.scale; candidate.fast = fast; candidate.boosting = boosting; candidate.mass = view.state.mass; candidate.allowed = visible
+        candidate.mythic = fish.id === CROWN_MARLIN.id
+        candidate.bodyHeight = fish.height * view.scale; candidate.fast = fast; candidate.boosting = boosting; candidate.mass = view.state.mass; candidate.allowed = visible
         candidate.local = id === myFishId; candidate.jumpHeight = jumpHeight
         candidate.onSplash = jumpReady ? this.localSplash : undefined
         this.waterCandidates.push(candidate)
@@ -487,11 +498,13 @@ export class ArenaView {
     }
     // Wave and jump motion must finish before updating the mobile rider's level floor.
     this.mount?.syncSupport(this.mountedFish !== undefined ? this.fish.get(this.mountedFish)?.jump?.height : 0)
+    this.mount?.syncMobileFacing(dt, followPlayer && !controlsBlocked)
     this.waterEffects.update(dt, this.waterCandidates, camera)
     this.playerNumbers.update(dt, playerStates, myMass, sceneVisible && showPlayerLabels)
     if (sceneVisible && chaseTarget) {
       const self = PlayerIdentityData.getOrNull(engine.PlayerEntity)?.address.toLowerCase() === chaseTarget.address
-      this.chaseCrown.update(dt, local, chaseTarget, self ? local : remotePlayers.get(chaseTarget.address)?.position)
+      const avatar = self ? local : remotePlayers.get(chaseTarget.address)?.position
+      this.chaseCrown.update(dt, local, chaseTarget, avatar, this.playerNumbers.attachedLabel(chaseTarget.address))
     } else this.chaseCrown.hide()
   }
 
@@ -512,31 +525,13 @@ export class ArenaView {
     // A lost report should not dissolve a sustained overlap during a gap.
     const now = Date.now()
     if (prey.lastTouchTick === this.snapshotTick && now - (prey.lastTouchAt ?? 0) < 250) return
-    const yaw = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y))
-    if (!roamingCatchContact({ ...rider.state, mass, x: position.x, z: position.z, yaw },
+    if (!roamingCatchContact({ ...rider.state, mass, x: position.x, z: position.z, yaw: heading(q) },
       { ...prey.state, ...pose }, this.snapshotTick)) return
     // Keep tracking and retrying the hidden swimmer until the server resolves the bite.
     this.prediction.roamingBite(prey.state.id, mass, pose.tick)
     prey.lastTouchTick = this.snapshotTick; prey.lastTouchAt = now
     void room.send('roamingTouch', { runId: this.runId, eater: rider.state.id, prey: prey.state.id, tick: pose.tick,
       rider: { x: position.x, y, z: position.z, seenTick: this.snapshotTick } })
-  }
-
-  private updateRemoteSwimYaw(view: FishView, position: Vector3, dt: number): number {
-    const swim = view.remoteSwim ??= { x: position.x, z: position.z, yaw: view.state.yaw, targetYaw: view.state.yaw }
-    const dx = position.x - swim.x
-    const dz = position.z - swim.z
-    const distanceSquared = dx * dx + dz * dz
-    if (distanceSquared >= REMOTE_HEADING_MIN_DISTANCE ** 2) {
-      swim.x = position.x
-      swim.z = position.z
-      // A large position correction gives no useful swim direction.
-      swim.targetYaw = distanceSquared >= REMOTE_HEADING_SNAP_DISTANCE ** 2 ? view.state.yaw : Math.atan2(dx, dz)
-    }
-    // Hold the last heading between position samples and ease across the shortest turn.
-    const angle = swim.targetYaw - swim.yaw
-    swim.yaw += Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - Math.exp(-dt * 22))
-    return swim.yaw
   }
 
   private followLocalAvatar(view: FishView, avatarRotation: Quaternion, seatHeight: number): void {
@@ -609,7 +604,6 @@ export class ArenaView {
   }
 
   private clearRiderAnchor(view: FishView): void {
-    view.remoteSwim = undefined
     if (!view.riderAnchor) return
     if (view.riderAnchor.lift !== undefined) this.restoreFishBody(view)
     engine.removeEntity(view.riderAnchor.entity)
@@ -690,8 +684,9 @@ export class ArenaView {
     const powerEffects = authored ? undefined : new FishPowerEffects(body)
     const waterCandidate: WaterEffectCandidate | undefined = !authored || roaming
       ? { id: state.id, root, bodyHeight: 0, fast: false, boosting: false, allowed: false, local: false,
-        shark: isShark(state), jumpHeight: 0, distance: Infinity } : undefined
-    return { root, body, waveMotion, jump, npcMotion, powerEffects, waterCandidate, rarityBadge, state, scale, authored, moving: false, animationSpeed,
+        shark: isShark(state), mythic: false, jumpHeight: 0, distance: Infinity } : undefined
+    return { root, body, waveMotion, jump, npcMotion, powerEffects, waterCandidate, rarityBadge, state, scale, authored,
+      moving: !!state.owner && (state.motion ?? 0) > 0, animationSpeed,
       attached: false, lastX: state.x, lastZ: state.z, movingUntil: 0 }
   }
 }

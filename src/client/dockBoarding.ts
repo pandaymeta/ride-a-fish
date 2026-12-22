@@ -1,9 +1,10 @@
-import { Animator, Billboard, BillboardMode, ColliderLayer, engine, Entity, getWorldPosition, GltfContainer, GltfNodeModifiers, InputAction, inputSystem,
+import { Animator, AssetLoad, Billboard, BillboardMode, ColliderLayer, engine, Entity, GltfContainer, GltfNodeModifiers, InputAction, inputSystem,
   MeshCollider, PointerEvents, PointerEventType, Transform, VisibilityComponent } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
-import { BOARDING_ARROW, BOARDING_RANGE, BOARDING_SPOT_NAMES, withinBoardingRange } from '../shared/boarding'
+import { BOARDING_ARROW, BOARDING_RANGE, BOARDING_SPOT_NAMES, BOARDING_SPOTS, withinBoardingRange } from '../shared/boarding'
 import { PLAYER_SKINS } from '../shared/config'
+import { nearestDockLanding } from '../shared/dockSurfaces'
 import type { FishState } from '../shared/messages'
 import { state } from '../ui/RideHud'
 import type { ArenaView } from './view'
@@ -12,31 +13,36 @@ const RIDE_PROMPT_MODEL = 'assets/Models/ride-boarding-cartoon-bubble.glb'
 const RIDE_PROMPT_SIZE = 1.78
 const RIDE_PROMPT_POP_DURATION = .28
 const RIDE_PROMPT_PULSE_PERIOD = 1.12
-const RING_INNER_RADIUS = 1.115 // Model metres, measured to the inside of the dashes.
-const MIN_RING_RADIUS = .85
-// The mount models are one metre long before scaling. Include the fins and tail motion.
-const MOUNT_FOOTPRINT_RADIUS = .67
-const RING_GAP = .18
+// Leave room below the bubble for its tip, billboard tilt, and pop animation.
+const RIDE_PROMPT_DECK_CLEARANCE = RIDE_PROMPT_SIZE * 0.66
+// The elevated tap target can be farther away in 3D than the player is from
+// the berth. The shared boarding check still gates every interaction.
+const RIDE_PROMPT_TAP_REACH = 16
+// Crown Marlin forehead in model coordinates, above the eyes and behind the bill.
+const MARLIN_PROMPT_ANCHOR = { y: .045, z: .09 }
 
 // These guide entities are local-only. Slot ownership comes from the server, never a client race.
 export class DockBoarding {
-  private rings: Entity[] = []
+  private promptFloors: number[] = []
   private arrow: Entity
   private prompt: Entity
   private promptAnchor: Entity
   private promptTarget: Entity
   private shown = -1
-  private clock = 0
   private promptElapsed?: number
 
   constructor(private view: ArenaView, private request: () => void) {
+    // Creator Hub can restore ring models from an older copy of the scene.
     for (const name of BOARDING_SPOT_NAMES) {
-      const entity = engine.getEntityOrNullByName(name)
-      if (entity === null) throw new Error('Missing boarding ring: ' + name)
-      this.rings.push(entity)
-      VisibilityComponent.createOrReplace(entity, { visible: false })
-      GltfNodeModifiers.createOrReplace(entity, { modifiers: [{ path: '', castShadows: false }] })
+      const spot = engine.getEntityOrNullByName(name)
+      if (spot !== null && GltfContainer.getOrNull(spot)?.src === 'assets/Models/dock-boarding-ring-dashed-v2.glb') {
+        GltfContainer.deleteFrom(spot)
+      }
     }
+    this.promptFloors = BOARDING_SPOTS.map(spot => {
+      const deck = nearestDockLanding(spot, BOARDING_RANGE)
+      return deck ? deck.y + RIDE_PROMPT_DECK_CLEARANCE : -Infinity
+    })
     this.arrow = engine.addEntity()
     Transform.create(this.arrow, { scale: Vector3.create(5.5, 5.5, 5.5) })
     GltfContainer.create(this.arrow, { src: BOARDING_ARROW, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
@@ -51,13 +57,15 @@ export class DockBoarding {
     Transform.create(this.prompt, { parent: this.promptAnchor,
       rotation: Quaternion.fromEulerDegrees(-7, -14, -3),
       scale: Vector3.create(RIDE_PROMPT_SIZE, RIDE_PROMPT_SIZE, RIDE_PROMPT_SIZE) })
+    // The guides spend most of a ride hidden. Keep their shared models resident for the return.
+    AssetLoad.create(this.prompt, { assets: [RIDE_PROMPT_MODEL, BOARDING_ARROW] })
     GltfContainer.create(this.prompt, { src: RIDE_PROMPT_MODEL, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
     GltfNodeModifiers.create(this.prompt, { modifiers: [{ path: '', castShadows: false }] })
     VisibilityComponent.create(this.prompt, { visible: false })
     this.promptTarget = engine.addEntity()
     Transform.create(this.promptTarget, { parent: this.prompt, scale: Vector3.create(1, .94, .25) })
     PointerEvents.create(this.promptTarget, { pointerEvents: [{ eventType: PointerEventType.PET_DOWN,
-      eventInfo: { button: InputAction.IA_POINTER, maxPlayerDistance: BOARDING_RANGE + 1, showFeedback: false } }] })
+      eventInfo: { button: InputAction.IA_POINTER, maxPlayerDistance: RIDE_PROMPT_TAP_REACH, showFeedback: false } }] })
   }
 
   setPromptVisible(visible: boolean): void {
@@ -83,33 +91,16 @@ export class DockBoarding {
     this.promptElapsed = elapsed + step
   }
 
-  private fitRing(entity: Entity, fishBody: Entity, fishScale: number): void {
-    const centre = getWorldPosition(engine, fishBody)
-    const ring = Transform.getMutable(entity)
-    const scale = Math.max(MIN_RING_RADIUS, fishScale * MOUNT_FOOTPRINT_RADIUS + RING_GAP) / RING_INNER_RADIUS
-    ring.position.x = centre.x
-    ring.position.z = centre.z
-    ring.scale.x = scale
-    ring.scale.z = scale
-    ring.rotation = Quaternion.fromEulerDegrees(0, this.clock * 28, 0)
-  }
-
   update(dt: number, mine: FishState | undefined, phase: string, seated: boolean, available: boolean, pending: boolean,
-    arrowUnlocked = true, status = '', hideRing = false): void {
+    arrowUnlocked = true, status = ''): void {
     const step = Math.min(dt, 0.1)
-    this.clock += step
     const slot = mine && mine.boardState < 2 && phase === 'lobby' && !seated ? mine.boardSlot : -1
-    const show = slot >= 0 && slot < this.rings.length ? slot : -1
+    const show = slot >= 0 && slot < this.promptFloors.length ? slot : -1
     if (show !== this.shown) {
-      if (this.shown >= 0) VisibilityComponent.getMutable(this.rings[this.shown]).visible = false
       this.shown = show
       if (show >= 0) console.log('[BOARDING] Your reserved berth:', show + 1)
     }
     const fish = mine && this.view.fish.get(mine.id)
-    const showRing = !!fish && !hideRing
-    if (show >= 0 && VisibilityComponent.get(this.rings[show]).visible !== showRing) {
-      VisibilityComponent.getMutable(this.rings[show]).visible = showRing
-    }
     const player = Transform.getOrNull(engine.PlayerEntity)?.position
     const inRange = !!player && !!mine && withinBoardingRange(player, mine)
     const interact = show >= 0 && !!fish && mine?.boardState === 0 && available && !pending && state.indexDisplay !== 'flex'
@@ -118,15 +109,19 @@ export class DockBoarding {
     if (VisibilityComponent.get(this.arrow).visible !== showArrow) VisibilityComponent.getMutable(this.arrow).visible = showArrow
     this.setPromptVisible(interact)
     if (show >= 0 && fish && mine) {
-      if (showRing) this.fitRing(this.rings[show], fish.body, fish.scale)
       const p = Transform.get(fish.root).position
-      const fishTop = p.y + PLAYER_SKINS[mine.skin].height * fish.scale / 2
+      const skin = PLAYER_SKINS[mine.skin]
+      const fishTop = p.y + skin.height * fish.scale / 2
       const bubbleY = fishTop + RIDE_PROMPT_SIZE / 2 + .39
       if (showArrow) Transform.getMutable(this.arrow).position = Vector3.create(p.x, bubbleY + .35, p.z)
       if (interact) {
         const pose = Transform.getMutable(this.promptAnchor)
-        const headOffset = .28 * fish.scale
-        pose.position = Vector3.create(p.x + Math.sin(mine.yaw) * headOffset, bubbleY,
+        const marlin = skin.id === 'crown-marlin'
+        // The body is offset from the seat. Use the dock yaw so the prompt stays steady during the swim cycle.
+        const headOffset = (marlin ? MARLIN_PROMPT_ANCHOR.z - skin.seat.z : .28) * fish.scale
+        const promptY = marlin ? p.y + MARLIN_PROMPT_ANCHOR.y * fish.scale + RIDE_PROMPT_SIZE / 2 + .39 : bubbleY
+        // A small fish can be below the edge of the dock even at arm's reach.
+        pose.position = Vector3.create(p.x + Math.sin(mine.yaw) * headOffset, Math.max(promptY, this.promptFloors[show]),
           p.z + Math.cos(mine.yaw) * headOffset)
         // Align the mobile tap box with the billboard, including steep dock views.
         const camera = isMobile() ? Transform.getOrNull(engine.CameraEntity) : null

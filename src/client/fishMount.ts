@@ -1,4 +1,4 @@
-import { engine, Entity, InputAction, inputSystem, MeshCollider, Transform } from '@dcl/sdk/ecs'
+import { engine, Entity, InputAction, inputSystem, MainCamera, MeshCollider, Transform } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
 import { movePlayerTo } from '~system/RestrictedActions'
@@ -10,6 +10,26 @@ import { mobileRideCameraTarget } from './mobileCameraControls'
 
 // Stay within mobile Explorer's short walkable-support probe when lowering the seat.
 const MAX_MOBILE_SEAT_DROP = .075
+const MOBILE_FACING_TOLERANCE = 8 * Math.PI / 180
+const MOBILE_TURN_SETTLE = 5 * Math.PI / 180
+const MOBILE_FACING_INTERVAL = .4
+
+function heading(rotation: Quaternion): number {
+  const forward = Vector3.rotate(Vector3.Forward(), rotation)
+  return Math.atan2(forward.x, forward.z)
+}
+
+function headingDifference(a: number, b: number): number {
+  return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
+}
+
+function currentMobileCameraTarget(position: Vector3): Vector3 | undefined {
+  if (MainCamera.getOrNull(engine.CameraEntity)?.virtualCameraEntity) return
+  const camera = Transform.getOrNull(engine.CameraEntity)
+  if (!camera) return
+  const forward = Vector3.rotate(Vector3.Forward(), camera.rotation)
+  return Vector3.add(position, Vector3.scale(forward, 10))
+}
 
 // Native platform motion carries the avatar; input is gated by confirmed seating.
 export class FishMount {
@@ -29,6 +49,10 @@ export class FishMount {
   private retryWait = 0
   private attempts = 0
   private supportJumpHeight = 0
+  private steeringHeading?: number
+  private lastFacingHeading?: number
+  private facingCooldown = 0
+  private facingRequest?: Promise<void>
   private placement?: Promise<void>
   private seatPromise?: Promise<boolean>
   private finishSeat?: (success: boolean) => void
@@ -102,6 +126,7 @@ export class FishMount {
       this.seated = false; this.boarding = true; this.releaseMovement = true
       this.stableTime = 0; this.boardTime = 0; this.settleDuration = 0.75
       this.track.reset()
+      this.lastFacingHeading = undefined
       this.seatPromise = undefined
     }
     if (this.seated) return Promise.resolve(true)
@@ -111,6 +136,7 @@ export class FishMount {
 
   update(dt: number, speedMultiplier = 1, enabled = true): void {
     this.moving = false; this.steering = 0
+    this.steeringHeading = undefined
     if (this.disposed || this.failed) return
     this.track.advance(dt)
     // Keep growth, idle wave motion and an existing overlap clear of the shore too.
@@ -147,7 +173,7 @@ export class FishMount {
         this.seated = false; this.stableTime = 0
         if (this.boarding) this.releaseMovement = true
       }
-      if (this.driftTime >= 0.2 && this.retryWait <= 0) {
+      if (this.driftTime >= 0.2 && this.retryWait <= 0 && !this.facingRequest) {
         if (this.attempts >= 4) { this.fail(); return }
         this.attempts++; this.retryWait = 1; this.driftTime = 0
         this.placement = this.reseat().finally(() => { this.placement = undefined })
@@ -179,33 +205,77 @@ export class FishMount {
       // subdivides long steps, and the cap prevents a jump after a long stall.
       const step = Math.min(dt, 0.1) * SPEED * speedMultiplier
       moveFishInLagoon(t.position, x * step, z * step, clearance, outerRadius)
-      t.rotation = Quaternion.slerp(t.rotation, Quaternion.fromEulerDegrees(0, Math.atan2(x, z) * 180 / Math.PI, 0), 1 - Math.exp(-dt * 12))
+      const targetHeading = Math.atan2(x, z)
+      this.steeringHeading = targetHeading
+      t.rotation = Quaternion.slerp(t.rotation, Quaternion.fromEulerDegrees(0, targetHeading * 180 / Math.PI, 0), 1 - Math.exp(-dt * 12))
     }
+  }
+
+  syncMobileFacing(dt: number, enabled: boolean): void {
+    if (!this.mobile) return
+    this.facingCooldown = Math.max(0, this.facingCooldown - dt)
+    if (!enabled || !this.isSeated || this.releaseMovement || this.jumpSupportRaised
+      || this.facingRequest || this.facingCooldown > 0) return
+
+    const player = Transform.getOrNull(engine.PlayerEntity)
+    if (!player) return
+    const yaw = heading(Transform.get(this.root).rotation)
+    if (this.steeringHeading !== undefined && headingDifference(yaw, this.steeringHeading) > MOBILE_TURN_SETTLE) return
+    if (headingDifference(yaw, heading(player.rotation)) <= MOBILE_FACING_TOLERANCE) {
+      this.lastFacingHeading = undefined
+      return
+    }
+    // Attempt each heading once until Explorer reports the new avatar rotation.
+    if (this.lastFacingHeading !== undefined && headingDifference(yaw, this.lastFacingHeading) <= MOBILE_FACING_TOLERANCE) return
+    const seat = this.position
+    const position = player.position
+    if ((seat.x - position.x) ** 2 + (seat.z - position.z) ** 2 > .7 ** 2 || Math.abs(seat.y - position.y) > .15) return
+    const cameraTarget = currentMobileCameraTarget(position)
+    if (!cameraTarget) return
+
+    // On mobile the floor carries position only. Aim the avatar separately
+    // after each turn so the camera stays independent of joystick steering.
+    const avatarTarget = Vector3.create(position.x + Math.sin(yaw) * 10, position.y, position.z + Math.cos(yaw) * 10)
+    this.lastFacingHeading = yaw
+    this.facingCooldown = MOBILE_FACING_INTERVAL
+    this.facingRequest = this.faceMobileRider({ ...position }, avatarTarget, cameraTarget)
+      .finally(() => { this.facingRequest = undefined })
   }
 
   suspend(): Promise<void> {
     this.checking = false; this.seated = false; this.moving = false; this.boarding = false
-    return this.placement ?? Promise.resolve()
+    return this.placement ?? this.facingRequest ?? Promise.resolve()
   }
 
   dispose(): Promise<void> {
     this.disposed = true; this.seated = false; this.moving = false
     this.finishSeat?.(false); this.finishSeat = undefined
     engine.removeEntity(this.platform)
-    // Let a previous seat teleport finish before the caller teleports back to the lobby.
-    return this.placement ?? Promise.resolve()
+    // Let the native seat or facing request finish before returning to the lobby.
+    return this.placement ?? this.facingRequest ?? Promise.resolve()
+  }
+
+  private async faceMobileRider(position: Vector3, avatarTarget: Vector3, cameraTarget: Vector3): Promise<void> {
+    try {
+      await movePlayerTo({ newRelativePosition: position, avatarTarget, cameraTarget })
+    } catch (error) {
+      if (!this.disposed) console.log('[CLIENT] Could not align mobile rider.', String(error))
+    }
   }
 
   private async reseat(): Promise<void> {
     try {
       this.track.reset()
+      this.lastFacingHeading = undefined
       const seat = this.landingPosition
       const forward = Vector3.rotate(Vector3.Forward(), Transform.get(this.root).rotation)
       const facing = Vector3.create(seat.x + forward.x * 10, seat.y, seat.z + forward.z * 10)
       // A boarding retry can run after the first landing. Use the same framing.
-      // Once underway, preserve the player's chosen mobile camera and heading.
-      const avatarTarget = this.mobile && !this.boarding ? undefined : facing
-      const cameraTarget = this.mobile && this.boarding ? mobileRideCameraTarget(seat, facing) : undefined
+      // Once underway, align the avatar while preserving the current mobile view.
+      const cameraTarget = this.mobile
+        ? (this.boarding ? mobileRideCameraTarget(seat, facing) : currentMobileCameraTarget(seat))
+        : undefined
+      const avatarTarget = !this.mobile || cameraTarget ? facing : undefined
       const result = await movePlayerTo({ newRelativePosition: seat, duration: 0.12, avatarTarget, cameraTarget })
       if (result?.success !== false && this.checking && !this.disposed && !this.boarding) this.onReseated()
     } catch (error) {

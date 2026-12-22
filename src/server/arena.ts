@@ -1,7 +1,7 @@
 import { rollDangerSpecies, rollSafeSpecies, selectStockedAnchors } from './fishSpawns'
 import { isWildMythic, MYTHIC_INTERVAL, MYTHIC_DURATION, MYTHIC_SLOT } from '../shared/mythic'
 import { mythicBodyContact } from '../shared/fishContactGeometry'
-import { riderBodiesWithinDistance, riderDistancePose, type RiderDistancePose } from '../shared/pvpDistance'
+import { riderHitbox, riderHitboxesTouch, type RiderHitbox } from '../shared/pvpContact'
 import { swimMythic } from './mythicSwim'
 import { chooseDockSeaPoint } from './tutorialSpawns'
 import { foodOutsideDock } from './foodClearance'
@@ -13,26 +13,32 @@ import { RoamingContact } from './roamingContact'
 import { SharkContact } from './sharkContact'
 import { SharkBrain, type SharkBody } from './sharkBrain'
 import { isShark, SHARK_RULES, SHARK_SPECIES } from '../shared/shark'
-import { ENTRY_POINTS, ENTRY_SHIELD, FOOD_COUNT, SEA, SPECIES } from '../shared/config'
+import { ENTRY_POINTS, ENTRY_SHIELD, FOOD_COUNT, SEA, SPECIES, SPEED } from '../shared/config'
 import type { FoodState, MythicResult, PickupNotice, SharkTouch } from '../shared/messages'
 import { NpcAnchor } from '../shared/npcs'
 import { createFoodSpawns } from './foodSpawns'
 import { chooseAreaRespawnPoint, FOOD_SPACING, SpawnBlocker, SpawnPoint } from './respawnPoints'
-import { distanceSquared, fishInEatingContact, foodEatRadius, roamingCatchContact } from '../shared/eating'
+import { distanceSquared, foodEatRadius, roamingCatchContact, staticNpcCatch, staticNpcInCatchRange } from '../shared/eating'
 import { ArenaPowerups, PowerupEvent, type PowerupRider } from './powerups'
-import { insideLagoon, LAGOON_CENTER_X, LAGOON_CENTER_Z } from '../shared/lagoon'
+import { constrainToLagoon, insideLagoon, LAGOON_CENTER_X, LAGOON_CENTER_Z } from '../shared/lagoon'
 import { constrainSharkToWater, SHARK_WATER_MARGIN, withinSharkBoundary } from '../shared/sharkWaters'
 import { constrainToUnlockedOcean, OCEAN_AREAS, stockedOceanRadius, unlockedOceanRadius } from '../shared/oceanAreas'
 import { areaAtPoint, foodGrowthAt, npcRespawnSeconds } from '../shared/areaBalance'
-import { NPC_SIZE_RANGES } from '../shared/fishRarity'
+import { npcCatchCoins, NPC_SIZE_RANGES } from '../shared/fishRarity'
 import { DANGER_ZONE, OceanZoneTrigger, type OceanZone } from '../shared/oceanZones'
-import { fishMaxRiderY } from '../shared/fishGeometry'
+import { fishBodyScale, fishMaxRiderY, riderShoreRadius } from '../shared/fishGeometry'
+
+const RIDER_HEADING_SAMPLE_SECONDS = 0.15
+const RIDER_SWIM_REPORT_LIFETIME = 1.5
 
 interface Fish extends SharkBody, PowerupRider {
   trail?: RoamingContact
   seenFrame?: { tick: number; received: number }
+  swimReport?: { moving: boolean; received: number }
+  headingSample?: { x: number; z: number; time: number }
   boardingUntil: number
   dockLanding?: DockLanding
+  dockArrivalSeen?: boolean
   powerShield: number; boost: number
 }
 interface Food extends FoodState { respawnAt: number }
@@ -76,7 +82,7 @@ export class Arena {
   private sharkContact = new SharkContact()
   private sharkActiveTick = 0
   private readonly zoneTriggers = new Map<number, OceanZoneTrigger>()
-  private pvpPoses = new Map<number, { pose: RiderDistancePose; protected: boolean }>()
+  private pvpPoses = new Map<number, { box: RiderHitbox; protected: boolean }>()
   private nextId = 1
   private nextFoodId = 0
   private pickupSequence = 0
@@ -162,6 +168,10 @@ export class Arena {
   beginBoarding(owner: string, id: number): boolean {
     const f = this.getMount(owner)
     if (!f || f.id !== id || f.boardState !== 0) return false
+    // FishMount enforces shore clearance even while boarding. Send the corrected
+    // seat in the first boarding snapshot so the landing and seat check agree.
+    const clearance = riderShoreRadius(fishBodyScale(f))
+    constrainToLagoon(f, clearance, clearance, unlockedOceanRadius(f.mass))
     f.boardState = 1; f.boardingUntil = this.time + BOARDING_TIMEOUT
     return true
   }
@@ -171,6 +181,7 @@ export class Arena {
     if (!f || f.id !== id || f.boardState !== 1 || this.time > f.boardingUntil
       || this.time < f.boardingUntil - BOARDING_TIMEOUT + 0.8) return false
     f.boardState = 2; f.tracking = true; f.seenFrame = undefined
+    f.swimReport = undefined; f.headingSample = undefined; f.motion = 0
     f.tutorialProtected = tutorialProtected
     f.shield = tutorialProtected ? 0 : ENTRY_SHIELD
     return true
@@ -181,7 +192,7 @@ export class Arena {
     if (!f || f.boardState !== 2 || !BOARDING_SPOTS[slot]) return false
     f.boardState = 3; f.boardSlot = slot; f.tracking = false
     f.boardingUntil = this.time + BOARDING_TIMEOUT + 5
-    f.dockLanding = landing; f.jumpTick = 0; f.motion = 0
+    f.dockLanding = landing; f.dockArrivalSeen = false; f.jumpTick = 0; f.motion = 0
     return true
   }
 
@@ -192,7 +203,7 @@ export class Arena {
     // Keep this exact fish and mass; parked fish never participate in arena combat.
     f.x = spot.x; f.z = spot.z; f.yaw = spot.yaw
     f.boardState = 0; f.tracking = false; f.boardingUntil = 0
-    f.shield = 0; f.jumpTick = 0; f.motion = 0; f.dockLanding = undefined
+    f.shield = 0; f.jumpTick = 0; f.motion = 0; f.dockLanding = undefined; f.dockArrivalSeen = undefined
     this.events.push({ type: 'parked', owner, mass: f.mass, skin: f.skin })
     return true
   }
@@ -206,6 +217,14 @@ export class Arena {
 
   observe(owner: string, position: { x: number; y: number; z: number }): void {
     const f = this.getMount(owner)
+    // The avatar and the dismount acknowledgement can arrive on different ticks.
+    // Remember a verified landing for this return, even if the player walks away immediately.
+    if (f?.boardState === 3 && f.dockLanding) {
+      const landing = f.dockLanding
+      if (Math.hypot(position.x - landing.x, position.z - landing.z) <= 1.25
+        && Math.abs(position.y - landing.y) <= .8) f.dockArrivalSeen = true
+      return
+    }
     // The server supplies the observed position and controls fish state.
     // A waiting fish stays reserved until its rider finishes the boarding animation.
     if (!f || f.boardState !== 2 || (!f.tracking && insideLobbyIsland(position.x, position.z)) || position.y > fishMaxRiderY(f) || !Number.isFinite(position.x) || !Number.isFinite(position.z)) return
@@ -215,9 +234,36 @@ export class Arena {
     // A client cannot collect or bite in a locked area by reporting a position beyond its gate.
     const allowed = { x: position.x, z: position.z }
     constrainToUnlockedOcean(allowed, f.mass, LAGOON_CENTER_X, LAGOON_CENTER_Z)
-    const dx = allowed.x - f.x, dz = allowed.z - f.z
-    if (Math.hypot(dx, dz) > 0.01) f.yaw = Math.atan2(dx, dz)
+    this.updateRiderHeading(f, allowed)
     f.x = allowed.x; f.z = allowed.z; f.tracking = true
+  }
+
+  reportSwim(owner: string, fishId: number, moving: boolean): void {
+    const fish = this.getMount(owner)
+    if (!fish || fish.id !== fishId || fish.boardState !== 2 || !fish.tracking) return
+    fish.swimReport = { moving, received: this.time }
+    if (!moving) {
+      fish.headingSample = undefined
+      fish.motion = 0
+    }
+  }
+
+  private updateRiderHeading(fish: Fish, position: { x: number; z: number }): void {
+    const report = fish.swimReport
+    if (report && !report.moving && this.time - report.received < RIDER_SWIM_REPORT_LIFETIME) return
+
+    const sample = fish.headingSample ??= { ...position, time: this.time }
+    const elapsed = this.time - sample.time
+    if (elapsed < RIDER_HEADING_SAMPLE_SECONDS - 1e-6) return
+    const dx = position.x - sample.x, dz = position.z - sample.z
+    const distanceSquared = dx * dx + dz * dz
+    sample.x = position.x; sample.z = position.z; sample.time = this.time
+    // Mounted avatars inherit some horizontal wave motion. Only turn from
+    // sustained swim displacement, and rebase after a large position correction.
+    const minDistance = SPEED * 0.4 * elapsed
+    const maxDistance = SPEED * 2 * elapsed + 0.5
+    fish.motion = distanceSquared >= minDistance * minDistance && distanceSquared <= maxDistance * maxDistance ? 1 : 0
+    if (fish.motion) fish.yaw = Math.atan2(dx, dz)
   }
 
   acknowledgeFrame(owner: string, tick: number): void {
@@ -299,7 +345,12 @@ export class Arena {
       }
       if (f.owner && f.boardState !== 2) {
         if (f.boardState === 3 && this.time >= f.boardingUntil) this.finishDocking(f.owner)
-        if (f.boardState === 1 && this.time >= f.boardingUntil) f.boardState = 0
+        if (f.boardState === 1 && this.time >= f.boardingUntil) {
+          // A failed attempt must put the fish and boarding prompt back at its berth.
+          const spot = BOARDING_SPOTS[f.boardSlot]
+          f.x = spot.x; f.z = spot.z; f.yaw = spot.yaw
+          f.boardState = 0; f.boardingUntil = 0
+        }
         continue
       }
       if (f.shield > 0) {
@@ -324,12 +375,13 @@ export class Arena {
     this.pvpPoses = new Map()
     for (const fish of ordered) {
       if (!fish.owner || fish.shield > 0 || this.zoneTriggers.get(fish.id)?.zone !== DANGER_ZONE) continue
-      this.pvpPoses.set(fish.id, { pose: riderDistancePose(fish, this.tick), protected: fish.tutorialProtected || fish.powerShield > 0 })
+      this.pvpPoses.set(fish.id, { box: riderHitbox(fish, this.tick), protected: fish.tutorialProtected || fish.powerShield > 0 })
     }
     for (const eater of ordered) {
       const predator = isShark(eater)
       const mythic = isWildMythic(eater)
       if ((!eater.owner && !predator && !mythic) || !eater.tracking || !this.fish.has(eater.id)) continue
+      const staticCatch = eater.owner ? staticNpcCatch(eater) : undefined
       for (const prey of ordered) {
         if (eater.id === prey.id || !this.fish.has(prey.id) || eater.mass <= prey.mass) continue
         if ((predator || mythic) && (!prey.owner || !withinSharkBoundary(prey))) continue
@@ -345,13 +397,13 @@ export class Arena {
           const a = this.pvpPoses.get(eater.id), b = this.pvpPoses.get(prey.id)
           if (!a || !b) continue
           const previousB = previousPvpPoses.get(prey.id)
-          touching = riderBodiesWithinDistance(a.pose, b.pose, previousPvpPoses.get(eater.id)?.pose,
-            previousB?.protected === false ? previousB.pose : undefined)
+          touching = riderHitboxesTouch(a.box, b.box, previousPvpPoses.get(eater.id)?.box,
+            previousB?.protected === false ? previousB.box : undefined)
         } else {
           touching = mythic ? mythicBodyContact(eater, prey, this.tick)
             : predator ? this.sharkContact.canBite(this.time, eater, prey)
             : prey.trail ? roamingCatchContact(eater, prey, this.tick) || prey.trail.matches(this.tick, eater, prey, this.sharkContact)
-            : fishInEatingContact(eater, prey)
+            : !!staticCatch && staticNpcInCatchRange(staticCatch, prey)
         }
         if (!touching) continue
         this.fish.delete(prey.id)
@@ -363,7 +415,8 @@ export class Arena {
         if (eater.owner) this.events.push({ type: 'growth', owner: eater.owner, mass: live.mass, checkpoint: true })
         if (!prey.owner) {
           live.tutorialProtected = false
-          this.pickup(live, 1, prey.id, prey.species, prey.x, prey.z, prey.mass, prey.mass)
+          const coins = npcCatchCoins(SPECIES[prey.species].rarity, prey.mass)
+          this.pickup(live, 1, prey.id, prey.species, prey.x, prey.z, prey.mass, coins)
           this.events.push({ type: 'catch', owner: eater.owner, species: prey.species, mass: prey.mass })
         }
         // Player catches pay coins too, without adding a wild species to the Index.

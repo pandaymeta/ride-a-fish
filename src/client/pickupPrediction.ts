@@ -1,5 +1,5 @@
 import { FishState, FoodState } from '../shared/messages'
-import { distanceSquared, fishEatRadius, foodEatRadius } from '../shared/eating'
+import { distanceSquared, foodEatRadius, staticNpcCatch, staticNpcInCatchRange } from '../shared/eating'
 import { foodGrowthAt } from '../shared/areaBalance'
 import { isWildMythic } from '../shared/mythic'
 import { isShark } from '../shared/shark'
@@ -24,27 +24,26 @@ export class PickupPrediction {
   constructor(private visibility: (kind: number, id: number, visible: boolean) => void,
     private contact: (pickup: LocalPickup) => void = () => {}) {}
 
-  update(position: { x: number; z: number }, mass: number,
-    foods: readonly FoodState[], fish: readonly FishState[]): void {
+  update(rider: FishState, foods: readonly FoodState[], fish: readonly FishState[]): void {
+    const { mass, x, z } = rider
     const foodRadius = foodEatRadius(mass)
     for (const food of foods) {
-      if (this.consider(0, this.food, food.id, mass, foodRadius,
-        distanceSquared(position.x, position.z, food.x, food.z))) {
+      if (this.considerFood(food.id, mass, foodRadius, distanceSquared(x, z, food.x, food.z))) {
         this.contact({ kind: 0, target: food.id, species: -1, x: food.x, z: food.z, value: foodGrowthAt(food) })
       }
     }
-    // Edible fish are smaller than the rider. This upper bound includes the
-    // extra distance needed to clear a rejected prediction.
-    const maxDistanceSquared = (fishEatRadius(mass, mass) + .2) ** 2
+    const body = staticNpcCatch(rider)
     for (const prey of fish) {
       // Roaming fish use the rendered body overlap in ArenaView, never a stale snapshot position.
-      if (prey.owner || isWildMythic(prey) || isShark(prey) || mass <= prey.mass || prey.shield > 0) continue
-      const distance = distanceSquared(position.x, position.z, prey.x, prey.z)
-      if (distance > maxDistanceSquared) {
-        if (this.fish.blocked.size) this.fish.blocked.delete(prey.id)
+      if (prey.owner || isWildMythic(prey) || isShark(prey) || mass <= prey.mass || prey.shield > 0
+        || this.fish.pending.has(prey.id)) continue
+      const blockedAt = this.fish.blocked.get(prey.id)
+      if (blockedAt !== undefined && mass <= blockedAt) {
+        if (!staticNpcInCatchRange(body, prey, 0.2)) this.fish.blocked.delete(prey.id)
         continue
       }
-      if (this.consider(1, this.fish, prey.id, mass, fishEatRadius(mass, prey.mass), distance)) {
+      if (staticNpcInCatchRange(body, prey)) {
+        this.hide(1, this.fish, prey.id, mass)
         this.contact({ kind: 1, target: prey.id, species: prey.species, x: prey.x, z: prey.z, value: prey.mass })
       }
     }
@@ -83,7 +82,8 @@ export class PickupPrediction {
     this.fish.blocked.clear()
   }
 
-  private consider(kind: number, group: Group, id: number, mass: number, radius: number, distance: number): boolean {
+  private considerFood(id: number, mass: number, radius: number, distance: number): boolean {
+    const group = this.food
     if (group.pending.has(id)) return false
     if (distance > (radius + 0.2) * (radius + 0.2)) {
       if (group.blocked.size) group.blocked.delete(id)
@@ -91,8 +91,8 @@ export class PickupPrediction {
     }
     const blockedAt = group.blocked.get(id)
     if (blockedAt !== undefined && mass <= blockedAt) return false
-    if (kind === 0 ? distance >= radius * radius : distance > radius * radius) return false
-    this.hide(kind, group, id, mass)
+    if (distance >= radius * radius) return false
+    this.hide(0, group, id, mass)
     return true
   }
 

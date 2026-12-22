@@ -30,12 +30,13 @@ export function foamAppearance(t: number, boosted = true) {
 }
 
 interface Foam {
-  entity: Entity; age: number; lifetime: number; origin: Vector3; velocity: Vector3
+  entity: Entity; textureSrc: string; age: number; lifetime: number; origin: Vector3; velocity: Vector3
   unit: number; foamScale: number; alpha: number; shown: boolean; boosted: boolean; lateral: Vector3; splash: boolean
 }
 
 export class RobloxBoostTrail {
   private readonly particles: Foam[] = []
+  private textureSrc: string = BOOST_SPLASH_TEXTURE
   private debt = 0
   private last?: Vector3
   private renderTime = 0
@@ -125,7 +126,8 @@ export class RobloxBoostTrail {
 
   // Spread initial mesh and material binding over several frames. Only the
   // first binding starts warmup. An early landing can still grow the pool on demand.
-  prepare(): boolean {
+  prepare(textureSrc: string): boolean {
+    this.textureSrc = textureSrc
     if (this.particles.length >= MAX_PARTICLES) return false
     const first = this.particles.length === 0
     this.createParticle(1, 1, false)
@@ -137,8 +139,7 @@ export class RobloxBoostTrail {
     Transform.create(entity)
     MeshRenderer.setPlane(entity)
     Billboard.create(entity, { billboardMode: BillboardMode.BM_ALL })
-    // Keep the reference silhouette, with unshadowed white foam shading.
-    const texture = Material.Texture.Common({ src: BOOST_SPLASH_TEXTURE })
+    const texture = Material.Texture.Common({ src: this.textureSrc })
     Material.setPbrMaterial(entity, {
       texture, emissiveTexture: texture, albedoColor: { r: 0, g: 0, b: 0, a: foamAlpha(0) },
       emissiveColor: FOAM_COLOR, emissiveIntensity: .9,
@@ -146,7 +147,7 @@ export class RobloxBoostTrail {
       castShadows: false, transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND
     })
     VisibilityComponent.create(entity, { visible: false })
-    const particle: Foam = { entity, age: 0, lifetime: 1, origin: Vector3.Zero(), velocity: Vector3.Zero(),
+    const particle: Foam = { entity, textureSrc: this.textureSrc, age: 0, lifetime: 1, origin: Vector3.Zero(), velocity: Vector3.Zero(),
       unit, foamScale, alpha: foamAlpha(0), shown: false, boosted, lateral: Vector3.Zero(), splash: false }
     this.particles.push(particle)
     return particle
@@ -204,9 +205,17 @@ export class RobloxBoostTrail {
     // A mutable material resends the entire PBR component. Keep motion smooth,
     // coalesce small opacity changes and always reset opacity when reusing a sprite.
     const alpha = foamAlpha(progress)
-    if (alpha <= particle.alpha && particle.alpha - alpha < .065) return
+    // Slots can change owners or skins. Rebind only the sprites in use, even if opacity is unchanged.
+    const retexture = particle.textureSrc !== this.textureSrc
+    if (!retexture && alpha <= particle.alpha && particle.alpha - alpha < .065) return
     const material = Material.getMutable(particle.entity).material
     if (material?.$case === 'pbr' && material.pbr.albedoColor) {
+      if (retexture) {
+        const texture = Material.Texture.Common({ src: this.textureSrc })
+        material.pbr.texture = texture
+        material.pbr.emissiveTexture = texture
+        particle.textureSrc = this.textureSrc
+      }
       material.pbr.albedoColor.a = alpha
       particle.alpha = alpha
     }
